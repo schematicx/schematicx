@@ -1123,8 +1123,8 @@ func repoNames(cfg config.Config) []string {
 
 // localWork is the runner's Work on this machine: its own clones of cfg's repos, whose origin is the gateway's copies
 // at gatewayURL, with the configured clones only read for work an earlier version left, and worktrees and temporary
-// folders under home. No agent's program, git or hook gets the GitHub tokens or the access of the MCP servers in cfg;
-// those config.yaml gains later are hidden through its CurrentHiddenEnvs.
+// folders under home. No agent's program, git or hook gets the GitHub tokens, the Jira access or the access of the MCP
+// servers in cfg; those config.yaml gains later are hidden through its CurrentHiddenEnvs.
 func localWork(home string, cfg config.Config, gatewayURL string, logger *slog.Logger) *runner.Work {
 	clones := make([]runner.Clone, 0, len(cfg.Repos))
 	for _, repo := range cfg.Repos {

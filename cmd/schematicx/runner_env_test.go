@@ -1,11 +1,19 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 )
 
 func TestHiddenFromAgents_HidesTheKeyUnderAnyNameAndOnlyVariablesThatNameTheEnginesAddress(t *testing.T) {
@@ -166,5 +174,50 @@ func TestGatewayURL_RefusesAnAddressWithAQueryOrAFragment(t *testing.T) {
 				t.Errorf("gatewayURL(%q) = nil error, want it refused", raw)
 			}
 		})
+	}
+}
+
+func TestStart_KeepsTheGatewaysJiraAccessFromTheAgentsPrograms(t *testing.T) {
+	// Given one program on a home whose fake GitHub admits issue 7 as M-1 and whose config.yaml reads a Jira with the
+	// access in jiraAccessEnv, holding a marker, and a claude that records its environment and finishes
+	const marker = "amlyYS1vbmUtcHJvZ3JhbS1tYXJrZXItN2MxZA=="
+	records := t.TempDir()
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"env >> '"+records+"/env'\nfinish_ok; cat '"+stream+"'")
+	home, _, token, opts := runHome(t)
+	jiraServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"accountId":"acc-factory","issues":[]}`)
+	}))
+	t.Cleanup(jiraServer.Close)
+	rewriteConfig(t, home, func(c *config.Config) {
+		c.Jira = &config.Jira{
+			Site: jiraServer.URL, TokenEnv: jiraAccessEnv,
+			Projects: []config.JiraProject{{Key: "ABC", Repo: "acme/widgets"}}, TrustedAccountIDs: []string{"acc-ann"},
+		}
+	})
+	t.Setenv(jiraAccessEnv, marker)
+
+	// When M-1 runs until it ends
+	base, _ := startWithOptions(t, opts)
+	cookie := signInCookie(t, base, token)
+	d := getDetail(t, base, cookie)
+	for deadline := time.Now().Add(30 * time.Second); d.Status != "done" && d.Status != "failed"; {
+		if time.Now().After(deadline) {
+			t.Fatalf("M-1 did not end; it reads %+v", d)
+		}
+		time.Sleep(20 * time.Millisecond)
+		d = getDetail(t, base, cookie)
+	}
+
+	// Then the agent's program ran without the Jira access in its environment
+	env := readBytes(t, filepath.Join(records, "env"))
+	if env == "" {
+		t.Error("the agent's program recorded no environment, want it run")
+	}
+	if strings.Contains(env, marker) {
+		t.Error("the agent's environment holds the Jira access, want it without")
 	}
 }

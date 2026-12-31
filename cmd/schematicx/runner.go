@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/gitremote"
 	"github.com/schematicx/schematicx/internal/runner"
 )
@@ -140,12 +141,13 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 		}
 	}
 	work := &runner.Work{
-		Home: dir, HiddenEnvs: []string{runnerKeyEnv, runnerHomeEnv},
+		Home: dir, HiddenEnvs: []string{runnerKeyEnv, runnerHomeEnv, config.DefaultJiraTokenEnv},
 		Logger: logger, Now: time.Now,
 		Fetch:         gitremote.Git{}.Fetch,
 		DefaultBranch: gitremote.Git{}.DefaultBranch,
 	}
-	// GitHub's keys and the runner's own are left out before the scan, as from every agent.
+	// GitHub's keys, the Jira access's usual variable and the runner's own are left out before the scan, as from every
+	// agent.
 	agentEnv := agentcli.WithoutEnv(os.Environ(), append(slices.Clip(runner.GitHubKeyEnvs), work.HiddenEnvs...)...)
 	work.HiddenEnvs = append(work.HiddenEnvs, hiddenFromAgents(agentEnv, key, gatewayAddress)...)
 	jobs := runnerClient(gatewayAddress.String(), key, opts.dial, logger)
