@@ -167,7 +167,7 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 	if existing == nil {
 		body := s.engine.prBodyWithSummary(ctx, prSummaryInput{
 			ref: target.ref, runID: target.runID, base: target.base, factory: s.run.Factory,
-			issue: box.issue, title: box.title, body: box.body,
+			issue: box.issue, ticketKey: box.ticketKey, title: box.title, body: box.body,
 		})
 		opened, err := s.pulls().OpenPullRequest(ctx, s.run.Repo, box.title, target.branch, target.base, body)
 		if err != nil {
