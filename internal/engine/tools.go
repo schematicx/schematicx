@@ -106,7 +106,7 @@ var offeredTools = []mcpTool{
 		},
 		call: callFetchDesign,
 	},
-	listIssuesTool, openPRTool, pushBranchTool, readPRTool, commentPRTool, reviewPRTool, answerThreadTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool,
+	listIssuesTool, openPRTool, pushBranchTool, readPRTool, commentPRTool, reviewPRTool, answerThreadTool, askPersonTool, spawnTool, waitTool, createSubissueTool, listSubissuesTool, setRepoTool,
 	startSubissueTool, mergeSubissueTool, skipSubissueTool, mergePRTool,
 }
 

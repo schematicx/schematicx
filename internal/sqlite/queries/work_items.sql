@@ -40,3 +40,6 @@ ON CONFLICT (factory, station, repo) DO UPDATE SET last_tick = excluded.last_tic
 
 -- name: SetWorkItemIssueText :exec
 UPDATE work_items SET title = ?, body = ? WHERE letter = ? AND number = ?;
+
+-- name: SetWorkItemRepo :execrows
+UPDATE work_items SET repo = ? WHERE letter = ? AND number = ? AND branch_made = 0 AND pr_number IS NULL;

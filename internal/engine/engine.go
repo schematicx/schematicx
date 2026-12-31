@@ -94,6 +94,10 @@ type Store interface {
 	// BranchMade reports whether an earlier run of run runID's work item made its branch; MarkBranchMade records it.
 	BranchMade(ctx context.Context, runID int64) (bool, error)
 	MarkBranchMade(ctx context.Context, runID int64) error
+	// SetWorkItemRepo stores repo as the work item letter-number's repo, with history when not nil, and reports
+	// whether it did: once the work item's branch is made or its pull request stored, the repo stays.
+	SetWorkItemRepo(ctx context.Context, letter string, number int, repo string, history *factory.HistoryEntry) (bool,
+		error)
 	// CountedVisits is the number of done runs at station on run runID's work item that count toward its limit, and
 	// the visits granted past it: those after the latest run that failed with limitReason and was retried without a
 	// grant, which starts a fresh allowance.
@@ -771,6 +775,9 @@ func (r *Engine) startVisit(ctx context.Context, w factory.WorkItem, res *placeR
 	var runID int64
 	var start agentStart
 	admitted, err := r.Admit(func() (err error) {
+		if w, err = r.onlyServedRepo(ctx, w); err != nil {
+			return err
+		}
 		runID, start, err = r.startRun(ctx, w)
 		return err
 	})

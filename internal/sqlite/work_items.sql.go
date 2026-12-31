@@ -265,3 +265,21 @@ func (q *Queries) SetWorkItemIssueText(ctx context.Context, arg SetWorkItemIssue
 	)
 	return err
 }
+
+const setWorkItemRepo = `-- name: SetWorkItemRepo :execrows
+UPDATE work_items SET repo = ? WHERE letter = ? AND number = ? AND branch_made = 0 AND pr_number IS NULL
+`
+
+type SetWorkItemRepoParams struct {
+	Repo   string
+	Letter string
+	Number int64
+}
+
+func (q *Queries) SetWorkItemRepo(ctx context.Context, arg SetWorkItemRepoParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setWorkItemRepo, arg.Repo, arg.Letter, arg.Number)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
