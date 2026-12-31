@@ -496,27 +496,6 @@ func TestFailedChecks_ReadsTheLogsOfOnlyTheFirstFailedJobs(t *testing.T) {
 	}
 }
 
-func TestFailedChecks_KeepsEveryCheckWhenTheRateLimitIsSpentOnAJob(t *testing.T) {
-	t.Parallel()
-	// Given two failed GitHub Actions checks whose jobs GitHub answers 429
-	api := checksGitHub{runs: actionsRuns(2), jobCode: http.StatusTooManyRequests}.serve(t)
-	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
-
-	// When reading the failed checks of abc
-	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
-	// Then both checks are answered, each saying its log was not read for the rate limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []github.CheckFailure{
-		{Name: "test 1", LogUnreadable: "not read: GitHub's rate limit is spent"},
-		{Name: "test 2", LogUnreadable: "not read: GitHub's rate limit is spent"},
-	}
-	if diff := cmp.Diff(want, failures.Checks); diff != "" {
-		t.Errorf("failures (-want +got):\n%s", diff)
-	}
-}
-
 func TestFailedChecks_KeepsTheCheckWhenItsJobCannotBeDecoded(t *testing.T) {
 	t.Parallel()
 	// Given a failed GitHub Actions check whose job GitHub answers with text that is no JSON
@@ -537,25 +516,149 @@ func TestFailedChecks_KeepsTheCheckWhenItsJobCannotBeDecoded(t *testing.T) {
 	}
 }
 
-func TestFailedChecks_ReadsOnlyTheEndsOfAHugeLog(t *testing.T) {
+// spentAfterFirstJob is a fake GitHub with failed GitHub Actions checks runs whose rate limit runs out on the first
+// job read: that request and every later one is answered 403 with no requests remaining. requested lists the paths
+// asked for.
+func spentAfterFirstJob(t *testing.T, runs string) (server *httptest.Server, requested func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var paths []string
+	spent := false
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		spent = spent || strings.Contains(r.URL.Path, "/actions/jobs/")
+		limited := spent
+		mu.Unlock()
+		if limited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+			return
+		}
+		_, _ = io.WriteString(w, runs)
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), paths...)
+	}
+}
+
+func TestFailedChecks_KeepsEveryCheckWhenTheRateLimitRunsOutOnTheFirstJob(t *testing.T) {
 	t.Parallel()
-	// Given a failed GitHub Actions check whose 10 MiB log fails mid-way, and has another error near its end
+	// Given two failed GitHub Actions checks, and a rate limit that runs out on the first job read and stays spent
+	api, requested := spentAfterFirstJob(t, actionsRuns(2))
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then both checks are answered, saying the rate limit is spent, and nothing more is asked after the first job
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := github.FailedCheckList{
+		Checks: []github.CheckFailure{
+			{Name: "test 1", LogUnreadable: "not read: GitHub's rate limit is spent"},
+			{Name: "test 2", LogUnreadable: "not read: GitHub's rate limit is spent"},
+		},
+		StatusesUnreadable: "GitHub's rate limit is spent",
+	}
+	if diff := cmp.Diff(want, failures); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+	wantPaths := []string{"/repos/acme/widgets/commits/abc/check-runs", "/repos/acme/widgets/actions/jobs/1"}
+	if diff := cmp.Diff(wantPaths, requested()); diff != "" {
+		t.Errorf("requested paths (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_KeepsTheChecksReadWhenTheRateLimitRunsOutOnALaterPageOfRuns(t *testing.T) {
+	t.Parallel()
+	// Given a failed check on the first page of check runs, and a rate limit that runs out on the second page
+	var api *httptest.Server
+	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "" && strings.HasSuffix(r.URL.Path, "/check-runs") {
+			w.Header().Set("Link", "<"+api.URL+r.URL.Path+"?page=2>; rel=\"next\"")
+			_, _ = io.WriteString(w, `{"check_runs":[{"id":1,"name":"lint","head_sha":"abc","status":"completed",`+
+				`"conclusion":"failure","app":{"slug":"other"}}]}`)
+			return
+		}
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		http.Error(w, `{"message":"API rate limit exceeded"}`, http.StatusForbidden)
+	}))
+	t.Cleanup(api.Close)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the check of the first page is answered, saying the later runs and the statuses were not read
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := github.FailedCheckList{
+		Checks:             []github.CheckFailure{{Name: "lint"}},
+		RunsUnreadable:     "GitHub's rate limit is spent",
+		StatusesUnreadable: "GitHub's rate limit is spent",
+	}
+	if diff := cmp.Diff(want, failures); diff != "" {
+		t.Errorf("failures (-want +got):\n%s", diff)
+	}
+}
+
+func TestFailedChecks_KeepsTheFirstFailedTestInTheMiddleOfAHugeLog(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose 10 MiB log has a failed test mid-way, and another error near its end
 	filler := strings.Repeat(strings.Repeat("o", 99)+"\n", 5<<20/100)
-	log := filler + "--- FAIL: TestMiddle\n" + filler + "Error: late\nafter\n"
+	log := filler + "--- FAIL: TestMiddle (0.01s)\n    foo_test.go:12: want 2\n" + filler + "Error: late\nafter\n"
 	logs, _ := logServer(t, log)
 	api := checksGitHub{runs: actionsRun, logs: logs}.serve(t)
 	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
 
 	// When reading the failed checks of abc
 	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
-	// Then the middle of the log was not read, so the excerpt is around the error near the end
+	// Then the excerpt holds the failed test's name and message, and counts the left-out lines of the whole log
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(failures.Checks) != 1 {
 		t.Fatalf("checks = %d, want 1", len(failures.Checks))
 	}
-	if got := failures.Checks[0].Log; !strings.HasSuffix(got, "\nError: late\nafter") || strings.Contains(got, "TestMiddle") {
-		t.Errorf("log excerpt ends %q, want it around \"Error: late\" and without TestMiddle", got[max(0, len(got)-80):])
+	got := failures.Checks[0]
+	if !strings.Contains(got.Log, "--- FAIL: TestMiddle (0.01s)\n    foo_test.go:12: want 2") {
+		t.Errorf("log excerpt %q..., want the failed test and its message", got.Log[:min(len(got.Log), 200)])
+	}
+	fillerLines := 5 << 20 / 100
+	excerptLines := strings.Count(got.Log, "\n") + 1
+	if got.CutBefore != fillerLines-5 || got.CutBefore+excerptLines+got.CutAfter != 2*fillerLines+4 {
+		t.Errorf("cut before %d and after %d around %d lines, want %d before and %d lines in all",
+			got.CutBefore, got.CutAfter, excerptLines, fillerLines-5, 2*fillerLines+4)
+	}
+}
+
+func TestFailedChecks_CutsAHugeLogLineWithoutKeepingPartOfAWordCutThrough(t *testing.T) {
+	t.Parallel()
+	// Given a failed GitHub Actions check whose log, with no error line, has a line of 1 MiB of words
+	line := strings.Repeat("secretword ", 1<<20/11)
+	logs, _ := logServer(t, line+"\nnext\n")
+	api := checksGitHub{runs: actionsRun, logs: logs}.serve(t)
+	client := &github.Client{BaseURL: api.URL, HTTP: api.Client(), Tokens: staticToken("t1")}
+
+	// When reading the failed checks of abc
+	failures, err := client.FailedChecks(t.Context(), "acme/widgets", "abc")
+	// Then the line keeps only whole words before its cut, says how many bytes were cut, and the next line follows
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := failures.Checks[0].Log
+	cut := strings.Index(got, "… (")
+	if cut < 0 {
+		t.Fatalf("log excerpt %q has no cut", got[:min(len(got), 200)])
+	}
+	if kept := got[:cut]; !strings.HasSuffix(kept, "secretword ") {
+		t.Errorf("kept part ends %q, want it to end after a whole word", kept[max(0, len(kept)-30):])
+	}
+	if !strings.HasSuffix(got, " bytes of the line cut)\nnext") {
+		t.Errorf("log excerpt ends %q, want the line's cut and then the next line", got[max(0, len(got)-60):])
 	}
 }

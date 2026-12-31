@@ -478,12 +478,13 @@ func (c *Client) exchange(ctx context.Context, method, reqURL, accept string, en
 	if read == nil || resp.StatusCode == http.StatusNoContent {
 		return withoutToken(resp.Header.Get("Link"), token), token, nil
 	}
-	var answer []byte
-	if n, ok := ctx.Value(bodyEndsKey{}).(int); ok {
-		answer, err = readEnds(resp.Body, n)
-	} else {
-		answer, err = io.ReadAll(resp.Body)
+	if scan, ok := ctx.Value(logScanKey{}).(*logScan); ok {
+		if err := scan.read(resp.Body, func(line string) string { return withoutToken(line, token) }); err != nil {
+			return "", token, &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
+		}
+		return withoutToken(resp.Header.Get("Link"), token), token, nil
 	}
+	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", token, &BodyReadError{Method: method, Path: req.URL.Path, Err: err}
 	}

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -22,7 +23,7 @@ type CheckFailure struct {
 	Step string
 	// Log is the part of a GitHub Actions job's log around its first error, "" when it has no log or it was not read.
 	Log string
-	// CutBefore and CutAfter are how many lines of the log were left out before and after Log.
+	// CutBefore and CutAfter are how many lines of the whole log were left out before and after Log.
 	CutBefore int
 	CutAfter  int
 	// Summary is a check run's output title and summary, or a commit status's description, cut to MaxExcerptChars.
@@ -34,6 +35,8 @@ type CheckFailure struct {
 // FailedCheckList is the failed checks of a commit, and why its commit statuses could not be read.
 type FailedCheckList struct {
 	Checks []CheckFailure
+	// RunsUnreadable says why the check runs after those in Checks could not be read, "" when every page was.
+	RunsUnreadable string
 	// StatusesUnreadable says why the commit statuses could not be read, "" when they were.
 	StatusesUnreadable string
 }
@@ -76,11 +79,14 @@ const (
 	linesBeforeError = 5
 	// MaxLogReads is how many GitHub Actions jobs' steps and logs FailedChecks reads; the later ones are only named.
 	MaxLogReads = 5
-	// logEndBytes bounds the gateway's memory: of a longer log only its first and last logEndBytes are read.
-	logEndBytes = 4 << 20
+	// maxLogLineBytes bounds the gateway's memory: of a longer log line only its first maxLogLineBytes are kept.
+	maxLogLineBytes = 4 * MaxExcerptChars
 )
 
-const rateLimitSpent = "not read: GitHub's rate limit is spent"
+const (
+	rateLimitSpentReason = "GitHub's rate limit is spent"
+	rateLimitSpent       = "not read: " + rateLimitSpentReason
+)
 
 type failedRunsWire struct {
 	CheckRuns []struct {
@@ -119,16 +125,25 @@ type jobWire struct {
 // FailedChecks returns the failed check runs of commit sha in repo (owner/repo) and then its failed commit statuses,
 // following GitHub's pages. A run of another commit is left out. A GitHub Actions run carries its failed step and an
 // excerpt of its log, any other its output. A job or log that cannot be read, or is not read because MaxLogReads were
-// or GitHub's rate limit is spent, is a check whose LogUnreadable says why; only ctx ending fails the whole read.
-// A 403 on the list of runs is a *PermissionError; on the list of statuses it is the list's StatusesUnreadable.
+// or GitHub's rate limit is spent, is a check whose LogUnreadable says why. Once the rate limit is spent, nothing more
+// is asked: the later pages of runs and the statuses are the list's RunsUnreadable and StatusesUnreadable. Only ctx
+// ending or the first page of runs failing fails the whole read. A 403 on the list of runs is a *PermissionError; on
+// the list of statuses it is the list's StatusesUnreadable.
 func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedCheckList, error) {
 	var failures []CheckFailure
 	jobsRead, limited := 0, false
 	next := c.base() + "/repos/" + repo + "/commits/" + sha + "/check-runs?per_page=100"
-	for next != "" {
+	for first := true; next != ""; first = false {
 		var page failedRunsWire
 		link, err := c.get(ctx, next, &page)
-		if err != nil {
+		var rateLimit *RateLimitError
+		switch {
+		case err == nil:
+		case !first && ctx.Err() == nil && errors.As(err, &rateLimit):
+			return FailedCheckList{
+				Checks: failures, RunsUnreadable: rateLimitSpentReason, StatusesUnreadable: rateLimitSpentReason,
+			}, nil
+		default:
 			return FailedCheckList{}, fmt.Errorf("read check runs of %s in %s: %w", sha, repo, NeedsPermission(err, PermissionChecks))
 		}
 		for _, run := range page.CheckRuns {
@@ -164,13 +179,21 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 		}
 		next = nextLink(link)
 	}
+	if limited {
+		return FailedCheckList{Checks: failures, StatusesUnreadable: rateLimitSpentReason}, nil
+	}
 	next = c.base() + "/repos/" + repo + "/commits/" + sha + "/status?per_page=100"
 	for next != "" {
 		var page failedStatusesWire
 		link, err := c.get(ctx, next, &page)
 		if err != nil {
 			var permission *PermissionError
-			if errors.As(NeedsPermission(err, PermissionCommitStatuses), &permission) {
+			var rateLimit *RateLimitError
+			switch {
+			case ctx.Err() != nil:
+			case errors.As(err, &rateLimit):
+				return FailedCheckList{Checks: failures, StatusesUnreadable: rateLimitSpentReason}, nil
+			case errors.As(NeedsPermission(err, PermissionCommitStatuses), &permission):
 				return FailedCheckList{
 					Checks: failures, StatusesUnreadable: "the token needs the " + PermissionCommitStatuses + " permission",
 				}, nil
@@ -191,7 +214,7 @@ func (c *Client) FailedChecks(ctx context.Context, repo, sha string) (FailedChec
 
 // readJob sets failure's step and log from GitHub Actions job id, whose id is its check run's. A refusal of the job, or
 // a refusal or break-off of its log other than a rate limit or ctx ending, sets LogUnreadable; any other failure is the
-// error. Of a log over 2*logEndBytes, only its first and last logEndBytes are read.
+// error. The log is read line by line, keeping only what its excerpt can show.
 func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *CheckFailure) error {
 	jobURL := c.base() + "/repos/" + repo + "/actions/jobs/" + strconv.FormatInt(id, 10)
 	var job jobWire
@@ -204,12 +227,12 @@ func (c *Client) readJob(ctx context.Context, repo string, id int64, failure *Ch
 			break
 		}
 	}
-	log, err := c.getRawOffHost(context.WithValue(ctx, bodyEndsKey{}, logEndBytes), jobURL+"/logs",
-		"application/vnd.github+json")
+	var scan logScan
+	_, err := c.getRawOffHost(context.WithValue(ctx, logScanKey{}, &scan), jobURL+"/logs", "application/vnd.github+json")
 	if err != nil {
 		return unreadableLogOffHost(ctx, err, failure)
 	}
-	excerpt := ExcerptLog(log)
+	excerpt := scan.excerpt()
 	failure.Log, failure.CutBefore, failure.CutAfter = excerpt.Text, excerpt.CutBefore, excerpt.CutAfter
 	return nil
 }
@@ -307,6 +330,11 @@ func ExcerptLog(log string) LogExcerpt {
 	for i, line := range lines {
 		lines[i] = actionsTimestamp.ReplaceAllString(line, "")
 	}
+	return excerptOf(lines)
+}
+
+// excerptOf is ExcerptLog of lines, which are without their timestamps.
+func excerptOf(lines []string) LogExcerpt {
 	first := firstErrorLine(lines)
 	if first < 0 {
 		return lastLines(lines, len(lines))
@@ -372,19 +400,26 @@ func aroundMarker(line string) string {
 
 func firstErrorLine(lines []string) int {
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		for _, marker := range errorMarkers {
-			if strings.Contains(line, marker) {
-				return i
-			}
-		}
-		for _, prefix := range errorPrefixes {
-			if strings.HasPrefix(trimmed, prefix) {
-				return i
-			}
+		if isErrorLine(line) {
+			return i
 		}
 	}
 	return -1
+}
+
+func isErrorLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	for _, marker := range errorMarkers {
+		if strings.Contains(line, marker) {
+			return true
+		}
+	}
+	for _, prefix := range errorPrefixes {
+		if strings.HasPrefix(trimmed, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // charsOf is how many characters lines take joined by newlines.
@@ -424,50 +459,118 @@ func joinNonEmpty(parts ...string) string {
 	return strings.Join(kept, "\n\n")
 }
 
-// bodyEndsKey marks a context under which an answer's body over twice the key's value is read as readEnds reads it.
-type bodyEndsKey struct{}
+// logScanKey marks a context under which an answer's body is read into the *logScan the key holds, not kept whole.
+type logScanKey struct{}
 
-// readEnds reads r whole but keeps only its first and last n bytes, less the lines cut through, with a line between
-// them saying how many bytes it left out. A line cut through is left out whole, so no part of a token on it is kept.
-func readEnds(r io.Reader, n int) ([]byte, error) {
-	head, err := io.ReadAll(io.LimitReader(r, int64(n)))
-	if err != nil || len(head) < n {
-		return head, err
-	}
-	tail := make([]byte, 0, 2*n)
-	buf := make([]byte, 32<<10)
-	cut := 0
+// logScan holds, of a log read line by line, the window of lines its excerpt can show: lines, which follow the first
+// before lines, of total lines. Before the first error line it keeps the last lines that lastLines would keep; after
+// that error line, the lines that ExcerptLog could show; after an exit code error, none.
+type logScan struct {
+	lines         []string
+	before, total int
+	chars         int
+	errorAt       int
+	done          bool
+}
+
+// read reads r's lines without their timestamps, each cut to maxLogLineBytes and then passed through clean.
+func (s *logScan) read(r io.Reader, clean func(string) string) error {
+	br := bufio.NewReaderSize(r, 64<<10)
+	s.errorAt = -1
 	for {
-		got, err := r.Read(buf)
-		tail = append(tail, buf[:got]...)
-		if len(tail) > 2*n {
-			drop := len(tail) - n
-			cut += drop
-			tail = append(tail[:0], tail[drop:]...)
+		line, err := readLogLine(br)
+		if len(line) > 0 || err == nil {
+			s.add(clean(actionsTimestamp.ReplaceAllString(strings.TrimSuffix(line, "\r"), "")))
 		}
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if len(tail) > n {
-		cut += len(tail) - n
-		tail = tail[len(tail)-n:]
+}
+
+func (s *logScan) add(line string) {
+	s.total++
+	switch {
+	case s.done:
+		return
+	case s.errorAt >= 0:
+		s.keep(line)
+		s.done = len(s.lines)-s.errorAt > MaxExcerptLines || len(s.lines)-s.errorAt > 2 && s.chars > MaxExcerptChars
+		return
+	case isErrorLine(line) && strings.Contains(line, exitCodeError):
+		s.keep(line)
+		s.trimStart()
+		s.done = true
+		return
+	case isErrorLine(line):
+		for len(s.lines) > linesBeforeError {
+			s.drop()
+		}
+		s.chars = 0
+		s.errorAt = len(s.lines)
+		s.lines = append(s.lines, line)
+		return
 	}
-	if cut == 0 {
-		return append(head, tail...), nil
+	s.keep(line)
+	s.trimStart()
+}
+
+// keep appends line, counting the characters of the lines kept after the error line, or of all before there is one.
+func (s *logScan) keep(line string) {
+	s.lines = append(s.lines, line)
+	s.chars += utf8.RuneCountInString(line) + 1
+}
+
+// trimStart drops the first lines that lastLines would leave out of an excerpt ending at the last line.
+func (s *logScan) trimStart() {
+	for len(s.lines) > MaxExcerptLines || len(s.lines) > 2 && s.chars-1 > MaxExcerptChars {
+		s.drop()
 	}
-	lastNewline := bytes.LastIndexByte(head, '\n')
-	cut += len(head) - lastNewline - 1
-	head = head[:lastNewline+1]
-	if firstNewline := bytes.IndexByte(tail, '\n'); firstNewline >= 0 {
-		cut += firstNewline + 1
-		tail = tail[firstNewline+1:]
-	} else {
-		cut += len(tail)
-		tail = nil
+}
+
+func (s *logScan) drop() {
+	s.chars -= utf8.RuneCountInString(s.lines[0]) + 1
+	s.lines = s.lines[1:]
+	s.before++
+}
+
+// excerpt is ExcerptLog of the whole log, counting the lines left out of all of it.
+func (s *logScan) excerpt() LogExcerpt {
+	if len(s.lines) == 0 {
+		return LogExcerpt{}
 	}
-	return append(fmt.Appendf(head, "… (%d bytes of the log cut) …\n", cut), tail...), nil
+	excerpt := excerptOf(s.lines)
+	excerpt.CutBefore += s.before
+	excerpt.CutAfter += s.total - s.before - len(s.lines)
+	return excerpt
+}
+
+// readLogLine reads br's next line without its newline. Of a line over maxLogLineBytes it keeps the first ones, less a
+// word cut through, so no part of a token is kept, and says on the line how many bytes it left out.
+func readLogLine(br *bufio.Reader) (string, error) {
+	var line []byte
+	cut := 0
+	for {
+		chunk, err := br.ReadSlice('\n')
+		chunk = bytes.TrimSuffix(chunk, []byte("\n"))
+		keep := min(len(chunk), max(0, maxLogLineBytes-len(line)))
+		line = append(line, chunk[:keep]...)
+		cut += len(chunk) - keep
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if cut > 0 {
+			whole := bytes.LastIndexFunc(line, func(r rune) bool { return !isWordRune(r) }) + 1
+			cut += len(line) - whole
+			line = fmt.Appendf(line[:whole], "… (%d bytes of the line cut)", cut)
+		}
+		return string(line), err
+	}
+}
+
+func isWordRune(r rune) bool {
+	return r == '_' || r == utf8.RuneError || r == '-' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z'
 }

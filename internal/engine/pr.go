@@ -906,6 +906,10 @@ func writeFailedChecks(b *strings.Builder, r checksReading) {
 	switch {
 	case r.unread != "":
 		fmt.Fprintf(b, "The failed checks could not be read: %s.\n", tagEscaper.Replace(r.unread))
+	case r.failures.RunsUnreadable != "":
+		fmt.Fprintf(b, "The check runs after those shown could not be read: %s.\n",
+			tagEscaper.Replace(r.failures.RunsUnreadable))
+		fallthrough
 	case r.failures.StatusesUnreadable != "":
 		fmt.Fprintf(b, "The commit statuses could not be read: %s.\n", tagEscaper.Replace(r.failures.StatusesUnreadable))
 	}

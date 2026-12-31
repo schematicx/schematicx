@@ -145,6 +145,33 @@ func TestReadPR_LeavesOutAFailedCheckOfAnOlderCommit(t *testing.T) {
 	}
 }
 
+func TestReadPR_ShowsTheFailedCheckWhenTheRateLimitIsSpentOnItsLog(t *testing.T) {
+	t.Parallel()
+	// Given a PR whose failed GitHub Actions run's log GitHub answers 429
+	gh := &readPRGitHub{
+		checkRuns: checkRunsAnswer(failedTestRun),
+		jobs:      map[string]string{"1": failedGoTestJob},
+		logCode:   http.StatusTooManyRequests,
+	}
+
+	// When the agent opens the PR and calls read_pr
+	answer := readsWithFailedChecks(t, gh)
+
+	// Then the check is shown, and failed_checks says the rate limit kept its log and the commit statuses unread
+	if answer.IsError {
+		t.Fatalf("answer = %+v, want the PR's reading", answer)
+	}
+	tag := failedChecksTag(t, answer.Content[0].Text)
+	for _, want := range []string{
+		`<check name="test" step="go test"`,
+		"The commit statuses could not be read: GitHub's rate limit is spent.",
+	} {
+		if !strings.Contains(tag, want) {
+			t.Errorf("failed_checks %q does not contain %q", tag, want)
+		}
+	}
+}
+
 func TestReadPR_NamesTheMissingPermissionAndStillShowsThePR(t *testing.T) {
 	t.Parallel()
 
