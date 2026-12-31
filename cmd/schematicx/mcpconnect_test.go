@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest"
+	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
 )
 
 // syncBuffer is a bytes.Buffer that a command writes to while the test reads it.
@@ -584,4 +586,95 @@ func TestMCPConnect_RefusesAServerWhoseURLHasAHashPartWithoutASignIn(t *testing.
 		t.Errorf("server got %d requests, want none", n)
 	}
 	assertNoAccessFile(t, home)
+}
+
+func holdServerLock(t *testing.T, home string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(home, ".server.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+}
+
+// cancelOnWrite cancels its context at the first write, so waitForCode stops once its database step is done.
+type cancelOnWrite struct {
+	syncBuffer
+	cancel context.CancelFunc
+}
+
+func (w *cancelOnWrite) Write(p []byte) (int, error) {
+	w.cancel()
+	return w.syncBuffer.Write(p)
+}
+
+func waitForCodeUntilItPrints(t *testing.T, home string) (stdout string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	out := &cancelOnWrite{cancel: cancel}
+	_, err = waitForCode(ctx, home, "notes", "state", "https://auth.example.com/authorize", out)
+	return out.String(), err
+}
+
+func TestWaitForCode_RefusesToMigrateWhileAServerHoldsTheHome(t *testing.T) {
+	// Given a home whose database lacks the latest migration, and another process holding its server lock
+	home := t.TempDir()
+	database := filepath.Join(home, "schematicx.db")
+	sqlitetest.WriteOneMigrationBehind(t, database)
+	before := sqlitetest.LatestMigration(t, database)
+	holdServerLock(t, home)
+
+	// When connect's database step runs
+	stdout, err := waitForCodeUntilItPrints(t, home)
+
+	// Then it fails naming the home and the running schematicx, prints no address, and leaves the database as it was
+	if err == nil || !strings.Contains(err.Error(), "a running schematicx holds home "+home) {
+		t.Errorf("error = %v, want one saying a running schematicx holds home %s", err, home)
+	}
+	if strings.Contains(stdout, "auth.example.com") {
+		t.Errorf("stdout %q holds the address", stdout)
+	}
+	if got := sqlitetest.LatestMigration(t, database); got != before {
+		t.Errorf("latest migration = %d, want unchanged %d", got, before)
+	}
+}
+
+func TestWaitForCode_WorksOnAFullyMigratedDatabaseWhileAServerHoldsTheHome(t *testing.T) {
+	// Given a home whose database is fully migrated, and another process holding its server lock
+	home := t.TempDir()
+	if err := os.Rename(sqlitetest.Path(t), filepath.Join(home, "schematicx.db")); err != nil {
+		t.Fatal(err)
+	}
+	holdServerLock(t, home)
+
+	// When connect's database step runs
+	stdout, _ := waitForCodeUntilItPrints(t, home)
+
+	// Then it stores the sign-in and prints the address to open
+	if !strings.Contains(stdout, "https://auth.example.com/authorize") {
+		t.Errorf("stdout %q does not hold the address", stdout)
+	}
+}
+
+func TestWaitForCode_MigratesADatabaseThatIsBehindWhenNoServerHoldsTheHome(t *testing.T) {
+	// Given a home whose database lacks the latest migration, and no server
+	home := t.TempDir()
+	database := filepath.Join(home, "schematicx.db")
+	sqlitetest.WriteOneMigrationBehind(t, database)
+
+	// When connect's database step runs
+	stdout, _ := waitForCodeUntilItPrints(t, home)
+
+	// Then it prints the address and the database has every migration
+	if !strings.Contains(stdout, "https://auth.example.com/authorize") {
+		t.Errorf("stdout %q does not hold the address", stdout)
+	}
+	numbers := migrationFileNumbers(t)
+	if got, want := sqlitetest.LatestMigration(t, database), numbers[len(numbers)-1]; got != want {
+		t.Errorf("latest migration = %d, want %d", got, want)
+	}
 }

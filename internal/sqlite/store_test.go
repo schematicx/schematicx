@@ -369,3 +369,98 @@ func TestOpen_RefusesANewerDatabaseWhenThisVersionHasNoMigrations(t *testing.T) 
 		t.Errorf("open error = %v, want a NewerDatabaseError at 1 knowing 0", err)
 	}
 }
+
+func migratedToAllButTheLast(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	ms, err := loadMigrations(migrationFiles)
+	if err != nil {
+		t.Fatalf("load migrations: %v", err)
+	}
+	older := fstest.MapFS{}
+	for _, m := range ms[:len(ms)-1] {
+		older[m.name] = &fstest.MapFile{Data: []byte(m.sql)}
+	}
+	s, _, err := open(t.Context(), path, older)
+	if err != nil {
+		t.Fatalf("open with the older migrations: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	return path
+}
+
+func TestOpenUnlessMigrating_DoesNotAskOnAFullyMigratedDatabase(t *testing.T) {
+	// Given a database with every embedded migration applied
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	asked := false
+	refuse := func() (func(), error) {
+		asked = true
+		return nil, errors.New("refused")
+	}
+
+	// When opening it with a callback that refuses
+	s, err = OpenUnlessMigrating(t.Context(), path, refuse)
+
+	// Then it opens without asking
+	if asked {
+		t.Error("the callback was called on a fully migrated database")
+	}
+	if err != nil {
+		t.Fatalf("open unless migrating: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+}
+
+func TestOpenUnlessMigrating_LeavesTheDatabaseAtItsMigrationWhenTheCallbackRefuses(t *testing.T) {
+	// Given a database migrated with every embedded migration but the last
+	path := migratedToAllButTheLast(t)
+	numbers := embeddedMigrationNumbers(t)
+
+	// When opening it with a callback that refuses
+	refusal := errors.New("refused")
+	_, err := OpenUnlessMigrating(t.Context(), path, func() (func(), error) { return nil, refusal })
+
+	// Then it fails with the refusal and the latest applied migration is still the one before the last
+	if !errors.Is(err, refusal) {
+		t.Fatalf("error = %v, want the refusal", err)
+	}
+	_, versions := schemaAndVersions(t, path)
+	if diff := cmp.Diff(numbers[:len(numbers)-1], versions); diff != "" {
+		t.Errorf("applied versions (-want +got):\n%s", diff)
+	}
+}
+
+func TestOpenUnlessMigrating_MigratesWhileHoldingWhatTheCallbackTook(t *testing.T) {
+	// Given a database migrated with every embedded migration but the last
+	path := migratedToAllButTheLast(t)
+	numbers := embeddedMigrationNumbers(t)
+
+	held, released := false, false
+	allow := func() (func(), error) {
+		held = true
+		return func() { released = true }, nil
+	}
+
+	// When opening it with a callback that allows migrating
+	s, err := OpenUnlessMigrating(t.Context(), path, allow)
+	// Then every migration is applied and what the callback took is released
+	if err != nil {
+		t.Fatalf("open unless migrating: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if diff := cmp.Diff(numbers, appliedVersions(t, s)); diff != "" {
+		t.Errorf("applied versions (-want +got):\n%s", diff)
+	}
+	if !held || !released {
+		t.Errorf("held = %t, released = %t, want both", held, released)
+	}
+}
