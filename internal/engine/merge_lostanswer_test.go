@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -76,7 +77,7 @@ func lostCommentFixture(t *testing.T, gh *commentPRGitHub, unsent bool) fixture 
 	f := commentPRFixture(t, gh)
 	f.engine.Pulls = lostCommentAnswer{Pulls: f.engine.Pulls, unsent: unsent}
 	f.engine.Trust = github.NewTrust("factory-bot", nil)
-	f.engine.LostAnswerDelay = time.Millisecond
+	f.engine.LostAnswerDelay = time.Minute
 	setPR(t, f, 12)
 	return f
 }
@@ -149,11 +150,11 @@ func TestCommentPR_PostsNothingMoreWhenCalledAgainAfterACommentWhoseAnswerWasLos
 	t.Parallel()
 
 	tests := map[string]struct {
-		// hidden is how many reads of the comments after the post do not show it yet; one call makes six.
+		// hidden is how many reads of the comments after the post do not show it yet; one call makes one.
 		hidden int
 	}{
 		"found by the first call":  {hidden: 0},
-		"found by the second call": {hidden: 6},
+		"found by the second call": {hidden: 1},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -168,7 +169,7 @@ func TestCommentPR_PostsNothingMoreWhenCalledAgainAfterACommentWhoseAnswerWasLos
 				return clients
 			}
 			f.engine.Trust = github.NewTrust("factory-bot", nil)
-			f.engine.LostAnswerDelay = time.Millisecond
+			f.engine.LostAnswerDelay = time.Minute
 			setPR(t, f, 12)
 			out := filepath.Join(t.TempDir(), "second")
 			args := textArgs(t, "hi")
@@ -202,7 +203,7 @@ func TestCommentPR_PostsTheCommentOnTheNextCallWhenTheLostOneNeverReachedGitHub(
 	answering := f.engine.Pulls
 	f.engine.Pulls = lostCommentAnswer{Pulls: answering, unsent: true}
 	f.engine.Trust = github.NewTrust("factory-bot", nil)
-	f.engine.LostAnswerDelay = time.Millisecond
+	f.engine.LostAnswerDelay = time.Minute
 	tools, _ := commentPRTools(t, f)
 	args := json.RawMessage(textArgs(t, "hi"))
 	if answer, err := tools.Call(t.Context(), "comment_pr", args); err != nil || !answer.IsError {
@@ -220,6 +221,60 @@ func TestCommentPR_PostsTheCommentOnTheNextCallWhenTheLostOneNeverReachedGitHub(
 	if posted, entries := gh.posted(), commentEntries(t, f); len(posted) != 1 || len(entries) != 1 {
 		t.Errorf("%d comments posted with %d entries, want one each", len(posted), len(entries))
 	}
+}
+
+func TestCommentPR_PostsNothingMoreAfterAFoundCommentWasEditedOnGitHub(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment "hi" on PR #12 was found after its answer was lost, and edited on GitHub since
+	gh := &commentPRGitHub{state: "open"}
+	f := lostCommentFixture(t, gh, false)
+	tools, _ := commentPRTools(t, f)
+	args := json.RawMessage(textArgs(t, "hi"))
+	if answer, err := tools.Call(t.Context(), "comment_pr", args); err != nil || answer.IsError {
+		t.Fatalf("first call = %+v, %v; want a non-error", answer, err)
+	}
+	gh.edit("edited")
+
+	// When the agent calls comment_pr again with "hi"
+	answer, err := tools.Call(t.Context(), "comment_pr", args)
+
+	// Then it succeeds, with one comment posted and one entry recorded in all
+	if err != nil || answer.IsError {
+		t.Errorf("second call = %+v, %v; want a non-error", answer, err)
+	}
+	if posted, entries := gh.posted(), commentEntries(t, f); len(posted) != 1 || len(entries) != 1 {
+		t.Errorf("%d comments posted with %d entries, want one each", len(posted), len(entries))
+	}
+}
+
+func TestCommentPR_SaysTheLostCommentMayStillAppearWhenGitHubRefusesTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose comment on PR #12 lost its answer and was not found, and a GitHub that refuses the next one
+	gh := &commentPRGitHub{state: "open"}
+	f := lostCommentFixture(t, gh, true)
+	tools, _ := commentPRTools(t, f)
+	args := json.RawMessage(textArgs(t, "hi"))
+	if answer, err := tools.Call(t.Context(), "comment_pr", args); err != nil || !answer.IsError {
+		t.Fatalf("first call = %+v, %v; want an error answer", answer, err)
+	}
+	f.engine.Pulls = refusedComment{f.engine.Pulls}
+
+	// When the agent calls comment_pr again
+	answer, err := tools.Call(t.Context(), "comment_pr", args)
+
+	// Then the error says that the first comment may still appear
+	if err != nil || !answer.IsError || !strings.Contains(answer.Text, "may still appear on pull request #12") {
+		t.Errorf("second call = %+v, %v; want an error saying the first comment may still appear", answer, err)
+	}
+}
+
+// refusedComment is Pulls whose comments GitHub refuses.
+type refusedComment struct{ engine.Pulls }
+
+func (refusedComment) CreateComment(context.Context, string, int, string) error {
+	return errors.New("GitHub answered 403")
 }
 
 // lostReplyAnswer is Pulls whose review thread replies GitHub posts, but whose answer to each is lost on its way back

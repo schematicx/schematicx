@@ -426,7 +426,7 @@ type Engine struct {
 	// means DefaultMergeRetryDelay.
 	MergeRetryDelay time.Duration
 	// LostAnswerDelay is the wait between two looks for what a write to GitHub whose answer was lost did; zero means
-	// github.DefaultLookDelay.
+	// github.DefaultLookDelay, and github.LookFor's 30 seconds or more a single look.
 	LostAnswerDelay time.Duration
 	// MergePRLimit is how long one merge_pr call may take in all; zero means DefaultMergePRLimit.
 	MergePRLimit time.Duration

@@ -69,6 +69,8 @@ type subIssuesGitHub struct {
 	// lists of the repo's issues leave out the created ones.
 	losesCreate bool
 	hidden      int
+	// refusesNextCreate refuses to create an issue once one is created.
+	refusesNextCreate bool
 }
 
 type githubRefusal struct {
@@ -108,6 +110,8 @@ func (g *subIssuesGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			issues = slices.AppendSeq(issues, maps.Values(g.created))
 		}
 		_ = json.NewEncoder(w).Encode(issues)
+	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues" && g.refusesNextCreate && len(g.created) > 0:
+		http.Error(w, `{"message":"Validation Failed"}`, http.StatusUnprocessableEntity)
 	case r.Method == http.MethodPost && r.URL.Path == "/repos/acme/widgets/issues":
 		issue := map[string]any{
 			"number": g.next, "id": 1000 + g.next, "title": in["title"], "state": "open",

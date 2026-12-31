@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -135,13 +136,13 @@ func TestCreateSubissue_LinksOneIssueWhenGitHubsAnswerToItsCreationWasLost(t *te
 	t.Parallel()
 
 	tests := map[string]struct {
-		// hidden is how many lists of issues do not show the created one yet; one call makes six.
+		// hidden is how many lists of issues do not show the created one yet; one call makes one.
 		hidden int
 		// calls is how often the agent files the task.
 		calls int
 	}{
 		"found by the first call":  {hidden: 0, calls: 1},
-		"found by the second call": {hidden: 6, calls: 2},
+		"found by the second call": {hidden: 1, calls: 2},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -173,6 +174,56 @@ func TestCreateSubissue_LinksOneIssueWhenGitHubsAnswerToItsCreationWasLost(t *te
 	}
 }
 
+func TestCreateSubissue_FilesOneIssueForOverlappingCallsWithTheSameTitle(t *testing.T) {
+	t.Parallel()
+
+	// Given a run on issue #7 that may use create_subissue
+	gh := newSubIssuesGitHub()
+	f := planFixture(t, gh)
+	tools, _ := commentPRTools(t, f)
+
+	// When the agent files the same task in eight calls at once
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			answer, err := tools.Call(t.Context(), "create_subissue", json.RawMessage(subissueArgs("Add the label")))
+			if err != nil || answer.IsError {
+				t.Errorf("answer = %+v, %v; want a non-error", answer, err)
+			}
+		})
+	}
+	wg.Wait()
+
+	// Then GitHub got one issue
+	created := 0
+	for _, p := range gh.posts() {
+		if p.Path == "/repos/acme/widgets/issues" {
+			created++
+		}
+	}
+	if created != 1 {
+		t.Errorf("issues created = %d, want 1", created)
+	}
+}
+
+func TestCreateSubissue_SaysTheLostIssueMayStillAppearWhenGitHubRefusesTheNextOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a run whose issue lost its answer and is never listed, and a GitHub that refuses the next creation
+	gh := newSubIssuesGitHub()
+	gh.losesCreate, gh.refusesNextCreate, gh.hidden = true, true, 100
+	f := planFixture(t, gh)
+	throughGateway(t, f, gh)
+
+	// When the agent files the task twice
+	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
+
+	// Then the second error says that the issue of the first call may still appear
+	if a := answers[1]; !a.IsError || !strings.Contains(a.Content[0].Text, "may still appear") {
+		t.Errorf("second answer = %+v, want an error saying the first issue may still appear", a)
+	}
+}
+
 // throughGateway has f's runs reach gh's issues through f's gateway in the run's name, as the binary wires them.
 func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
 	t.Helper()
@@ -182,7 +233,7 @@ func throughGateway(t *testing.T, f fixture, gh *subIssuesGitHub) {
 	client := f.gateway.engineClient()
 	f.engine.ForRun = func(runID int64, regrant func(context.Context) error) engine.RunClients {
 		run := client.ForRun(runID).WithRegrant(regrant)
-		tracker := github.IssueTracker{Client: run, LookDelay: time.Millisecond}
+		tracker := github.IssueTracker{Client: run, LookDelay: time.Minute}
 		return engine.RunClients{Pulls: run, Tickets: tracker, Issues: tracker}
 	}
 }

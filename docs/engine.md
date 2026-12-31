@@ -1064,10 +1064,10 @@ station's rules send the work item where a conflict goes; an update hold that en
 refused the update: <status> <message>`; the next `merge_pr` reads the PR afresh.
 
 When the answer to the update is lost, or does not come within the request timeout, GitHub may have updated the branch, so
-`merge_pr` reads the PR up to six times, 3 seconds apart, within its time limit: GitHub updates the branch some time
+`merge_pr` reads the PR every 3 seconds for up to 30 seconds, within its time limit: GitHub updates the branch some time
 after it takes the request. A head that moved off the one the update was pinned to is recorded and held as after a 202, and
 a conflict is refused as above. When the head stays, or the PR cannot be read, `merge_pr` is refused saying why the branch
-may or may not be updated, with no entry and no hold; a later update is pinned to the head read then, so it cannot update the
+may be updated, with no entry and no hold; a later update is pinned to the head read then, so it cannot update the
 same head twice. Updates are bounded: when the last three ended runs at the station are update holds in a
 row, the next `merge_pr` that finds the PR behind fails the run rather than update a fourth time, saying the base moved
 three times in a row while the checks ran. A hold for the PR's mergeability or for its checks between them keeps the

@@ -252,7 +252,7 @@ func TestIssueTrackerCreateSubTask_AnswersNoIssueWhenTheLostRequestNeverReachedG
 	if _, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in); err != nil {
 		t.Fatal(err)
 	}
-	lost := github.IssueTracker{Client: lostCreate{IssueClient: tracker.Client}, LookDelay: time.Millisecond}
+	lost := github.IssueTracker{Client: lostCreate{IssueClient: tracker.Client}, LookDelay: time.Minute}
 
 	// When creating the sub-task with an attempt of its own
 	in.Attempt = "a2"
@@ -274,7 +274,7 @@ func TestIssueTrackerCreateSubTask_LinksTheIssueOfAnEarlierAttemptInsteadOfCreat
 	in := ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1"}
 	lost := github.IssueTracker{
 		Client:    lostCreate{IssueClient: tracker.Client, reached: true, listErr: errors.New("bad gateway")},
-		LookDelay: time.Millisecond,
+		LookDelay: time.Minute,
 	}
 	if _, err := lost.CreateSubTask(t.Context(), "acme/widgets#7", in); !errors.Is(err, ticket.ErrMayExist) {
 		t.Fatalf("err = %v, want ErrMayExist", err)

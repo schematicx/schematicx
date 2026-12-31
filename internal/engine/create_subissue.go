@@ -23,6 +23,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if problem != "" {
 		return refused(problem), nil
 	}
+	// One call at a time, so an overlapping one with the same title finds what the first created.
+	unlock := s.engine.lockRef(createSubissueName + " " + factory.Ref(s.run.Letter, s.run.Number))
+	defer unlock()
 	tracker, subs, refusal, ok := s.subTasks(ctx, createSubissueName)
 	if !ok {
 		return refusal, nil
@@ -99,7 +102,12 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			oneLine(err) + ". File the task again with the same title, which looks for that issue before creating one. " +
 			"If that fails too, stop the run and name the task and GitHub's reason, so a person can look."), nil
 	case err != nil && created.Key == "":
-		return refused("create_subissue could not create the issue: " + oneLine(err)), nil
+		reason := "create_subissue could not create the issue: " + oneLine(err)
+		if mayExist {
+			reason += ". The issue of an earlier call, whose answer was lost, may still appear; file the task again with " +
+				"the same title, which looks for that issue before creating one"
+		}
+		return refused(reason), nil
 	case err != nil:
 		if err := s.recordSubissue(ctx, factory.SubissueUnlinked,
 			factory.Ticket{Key: created.Key, Title: in.Title}); err != nil {

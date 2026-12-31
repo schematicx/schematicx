@@ -119,8 +119,8 @@ func (s ToolSet) updateUnanswered(ctx context.Context, number int, head, noAnswe
 	case moved:
 		return s.holdForUpdatedBranch(ctx, number, head)
 	case err == nil:
-		return mergeRefused(fmt.Sprintf("pull request #%d may not be updated: %s, and its branch was still not "+
-			"updated when read after it; nothing was merged. Call merge_pr again, which reads the PR first", number,
+		return mergeRefused(fmt.Sprintf("pull request #%d may be updated: %s, and its branch did not show the "+
+			"update when read after it; nothing was merged. Call merge_pr again, which reads the PR first", number,
 			noAnswer)), nil
 	case spent(ctx):
 		return s.updateOutOfTime(number, noAnswer), nil

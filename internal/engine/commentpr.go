@@ -80,6 +80,10 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err != nil {
 		return ToolResult{}, err
 	}
+	// Someone may have edited or deleted the comment since, so a found one is not looked for again.
+	if attempt.Recorded {
+		return alreadyCommented(number), nil
+	}
 	if lost {
 		shown, err := s.showsComment(ctx, attempt)
 		if err != nil {
@@ -90,8 +94,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 			if err := s.recordFoundComment(ctx, attempt); err != nil {
 				return ToolResult{}, err
 			}
-			return ToolResult{Text: fmt.Sprintf("Pull request #%d already holds this comment from your earlier call, "+
-				"whose answer was lost; nothing was posted again.", number)}, nil
+			return alreadyCommented(number), nil
 		}
 	} else {
 		comments, err := s.pulls().PullRequestComments(ctx, s.run.Repo, number)
@@ -118,7 +121,12 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 				return ToolResult{}, err
 			}
 		}
-		return refused("comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)), nil
+		reason := "comment_pr could not reach GitHub: " + commandoutput.FirstLine(err.Error(), err)
+		if lost {
+			reason += fmt.Sprintf(". The comment of your earlier call, whose answer was lost, may still appear on pull "+
+				"request #%d; call comment_pr again with the same text, which looks for it before posting", number)
+		}
+		return refused(reason), nil
 	}
 	if err := s.recordComment(ctx, number, in.Text); err != nil {
 		return ToolResult{}, err
@@ -131,6 +139,11 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 
 func commented(number int) ToolResult {
 	return ToolResult{Text: fmt.Sprintf("Commented on pull request #%d.", number)}
+}
+
+func alreadyCommented(number int) ToolResult {
+	return ToolResult{Text: fmt.Sprintf("Pull request #%d already got this comment from your earlier call, whose "+
+		"answer was lost; nothing was posted again.", number)}
 }
 
 // commentUnanswered answers attempt, whose post lost its answer with lost, by looking for the comment on the PR. The

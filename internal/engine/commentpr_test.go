@@ -108,6 +108,15 @@ func (g *commentPRGitHub) posted() []string {
 	return append([]string(nil), g.comments...)
 }
 
+// edit gives every comment posted so far the text body.
+func (g *commentPRGitHub) edit(body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range g.comments {
+		g.comments[i] = body
+	}
+}
+
 // commentPRFixture is a fixture whose implement station lists comment_pr, reading gh.
 func commentPRFixture(t *testing.T, gh *commentPRGitHub) fixture {
 	t.Helper()

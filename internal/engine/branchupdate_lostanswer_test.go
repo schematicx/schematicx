@@ -156,14 +156,14 @@ func TestMergePR_RefusesWithoutAHoldWhenALostUpdateNeverReachedGitHub(t *testing
 	gh := &mergeGitHub{}
 	f := behindFixture(t, gh)
 	f.engine.Pulls = lostUpdateAnswer{Pulls: f.engine.Pulls}
-	f.engine.LostAnswerDelay = time.Millisecond
+	f.engine.LostAnswerDelay = time.Minute
 
 	// When the agent calls merge_pr
 	answer := mergeRunOnce(t, f)
 
-	// Then it is refused saying the branch may not be updated, G-1 is not held, and no update is recorded
-	want := "pull request #5 may not be updated: GitHub's answer to the update of its branch was lost, and its branch " +
-		"was still not updated when read after it; nothing was merged. Call merge_pr again, which reads the PR first. " +
+	// Then it is refused saying the branch may be updated, G-1 is not held, and no update is recorded
+	want := "pull request #5 may be updated: GitHub's answer to the update of its branch was lost, and its branch " +
+		"did not show the update when read after it; nothing was merged. Call merge_pr again, which reads the PR first. " +
 		"Do not work around this."
 	if !answer.IsError || answer.Content[0].Text != want {
 		t.Errorf("answer = %+v, want the error %q", answer, want)
