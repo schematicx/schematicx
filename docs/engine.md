@@ -60,6 +60,10 @@ started by a GitHub issue has the issue's repo from the start, and one a schedul
   can reach or spawn at such a station, down to both spawn levels, before it leaves a station that lists `set_repo`.
 - **A GitHub issue's repo stays:** `set_repo` refuses to change the repo of a work item started by a GitHub issue, as
   its issue calls and its pull request's closing line name the issue in that repo.
+- **A spawned agent's repo stays:** `set_repo` refuses to change a repo the work item has while one of its spawned
+  agents is not ended or has made a branch, as that agent's checkout and branch are of the repo it was spawned on.
+- **A scheduled work item's repo stays:** `set_repo` refuses to change the repo of a work item a schedule started, as
+  the schedule finds its earlier work items on that repo.
 
 ## Temporary files
 

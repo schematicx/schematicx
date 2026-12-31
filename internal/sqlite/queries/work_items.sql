@@ -42,4 +42,9 @@ ON CONFLICT (factory, station, repo) DO UPDATE SET last_tick = excluded.last_tic
 UPDATE work_items SET title = ?, body = ? WHERE letter = ? AND number = ?;
 
 -- name: SetWorkItemRepo :execrows
-UPDATE work_items SET repo = ? WHERE letter = ? AND number = ? AND branch_made = 0 AND pr_number IS NULL;
+-- A spawned run's checkout is of the repo the work item had at its spawn, so a repo once set stays while one is not
+-- ended or has a branch of its own.
+UPDATE work_items SET repo = ? WHERE letter = ? AND number = ? AND branch_made = 0 AND pr_number IS NULL
+    AND (repo = '' OR NOT EXISTS (
+        SELECT 1 FROM runs s WHERE s.work_item_id = work_items.id AND s.parent_run_id IS NOT NULL
+            AND (s.status NOT IN ('done', 'failed') OR s.spawn_branch <> '')));

@@ -141,6 +141,99 @@ func TestSetRepo_RefusesToChangeTheRepoOfAGitHubIssueBeforeItsBranchIsMade(t *te
 	}
 }
 
+func TestSetRepo_RefusesToChangeTheRepoOnceASpawnedAgentEndedWithABranch(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, without a ticket, on acme/widgets, whose spawned agent at implement ended with its own branch
+	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	spawnID, _, err := f.store.SpawnRun(t.Context(), runID, "implement", "Label it", "Label the button.", 0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetSpawnBranch(t.Context(), spawnID, "schematicx/G-1-implement-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.StartQueuedSpawn(t.Context(), spawnID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.EndRun(t.Context(), spawnID, factory.RunDone, "", now); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is refused and the repo stays acme/widgets
+	if !answer.IsError {
+		t.Errorf("set_repo = %+v, want a refusal", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/widgets" {
+		t.Errorf("work item repo = %q, want acme/widgets", d.Item.Repo)
+	}
+}
+
+func TestSetRepo_RefusesToChangeTheRepoWhileASpawnedAgentIsQueued(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, without a ticket, on acme/widgets, with a spawned agent queued at implement
+	f, runID := setRepoFixture(t, ticketlessItem("acme/widgets"))
+	if _, _, err := f.store.SpawnRun(t.Context(), runID, "implement", "Label it", "Label the button.", 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is refused and the repo stays acme/widgets
+	if !answer.IsError {
+		t.Errorf("set_repo = %+v, want a refusal", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/widgets" {
+		t.Errorf("work item repo = %q, want acme/widgets", d.Item.Repo)
+	}
+}
+
+func TestSetRepo_SetsTheRepoOfAWorkItemWithoutOneWhileASpawnedAgentIsQueued(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, which has no repo, with a spawned agent queued at research
+	f, runID := setRepoFixture(t, noRepoItem())
+	if _, _, err := f.store.SpawnRun(t.Context(), runID, "research", "Look", "Look at the code.", 0, now); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is accepted and the repo is acme/other
+	if answer.IsError {
+		t.Errorf("set_repo = %+v, want it accepted", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/other" {
+		t.Errorf("work item repo = %q, want acme/other", d.Item.Repo)
+	}
+}
+
+func TestSetRepo_RefusesToChangeTheRepoOfAScheduledWorkItemBeforeItsBranchIsMade(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, made by plan's schedule on acme/widgets, with no branch made yet, at a station listing set_repo
+	item := ticketlessItem("acme/widgets")
+	item.ScheduledBy = "plan"
+	f, runID := setRepoFixture(t, item)
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is refused and the repo stays acme/widgets
+	if !answer.IsError {
+		t.Errorf("set_repo = %+v, want a refusal", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/widgets" {
+		t.Errorf("work item repo = %q, want acme/widgets", d.Item.Repo)
+	}
+}
+
 func TestSetRepo_AnswersAsAlreadySetTheRepoAGitHubIssueHasInOtherCapitals(t *testing.T) {
 	t.Parallel()
 

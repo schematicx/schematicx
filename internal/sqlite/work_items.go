@@ -161,8 +161,8 @@ func (s *Store) SetIssueText(ctx context.Context, letter string, number int, tex
 }
 
 // SetWorkItemRepo stores repo as the work item letter-number's repo and adds history, when not nil, to its history in
-// the same change, and reports whether it did: once its branch is made or a pull request is stored, the repo stays. An
-// unknown work item answers ErrNotFound.
+// the same change, and reports whether it did: once its branch is made or a pull request is stored, the repo stays, and
+// a repo it has stays while a spawned run of it is not ended or has a branch. An unknown work item answers ErrNotFound.
 func (s *Store) SetWorkItemRepo(ctx context.Context, letter string, number int, repo string,
 	history *factory.HistoryEntry,
 ) (bool, error) {

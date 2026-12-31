@@ -19,7 +19,8 @@ var setRepoTool = mcpTool{
 		return ToolInfo{
 			Name: setRepoName,
 			Description: "Record which served repo the work item belongs to, so its later stations work on a branch of " +
-				"it. The repo cannot change once the work item has a branch or a pull request, nor for a GitHub issue.",
+				"it. The repo cannot change once the work item has a branch or a pull request, nor for a GitHub issue " +
+				"or a scheduled work item.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 				`"repo":{"type":"string","description":"The repo as owner/repo, one of the repos the factory serves."}},` +
 				`"required":["repo"],"additionalProperties":false}`),
@@ -55,6 +56,10 @@ func callSetRepo(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 		return refused(fmt.Sprintf("set_repo refuses %s: the work item's repo stays %s, as its ticket is an issue there.",
 			repo, w.Repo)), nil
 	}
+	if w.ScheduledBy != "" {
+		return refused(fmt.Sprintf("set_repo refuses %s: the work item's repo stays %s, as %s's schedule started it there.",
+			repo, w.Repo, w.ScheduledBy)), nil
+	}
 	history := factory.HistoryEntry{At: e.now(), Connection: s.run.Station, Action: factory.ActionSetRepo, Reason: repo}
 	set, err := e.Store.SetWorkItemRepo(ctx, s.run.Letter, s.run.Number, repo, &history)
 	if err != nil {
@@ -62,7 +67,7 @@ func callSetRepo(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResu
 	}
 	if !set {
 		return refused(fmt.Sprintf("set_repo refuses %s: the work item's repo stays %s, as its branch or pull request "+
-			"already exists.", repo, w.Repo)), nil
+			"already exists, or a spawned agent works on it or made a branch of it.", repo, w.Repo)), nil
 	}
 	e.Events.Changed(w.Ref())
 	return ToolResult{Text: "The work item's repo is now " + repo + "."}, nil
