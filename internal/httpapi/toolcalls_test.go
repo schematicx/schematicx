@@ -449,3 +449,60 @@ func TestEventStream_SendsACommandStoredAfterItsRunWaitsAsUnanswered(t *testing.
 		t.Errorf("tools (-want +got):\n%s", diff)
 	}
 }
+
+func TestPage_ShowsCallsWithInputsAndAnswersAsBeforeWhileTheRunRunsAndOnceItEnded(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name          string
+		end           bool
+		state, detail string
+	}{
+		{"running", false, "running", ""},
+		{"ended", true, "unanswered", "no answer recorded"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 whose run has an answered command and a waiting one, both with their full input stored
+			f := newServer(t)
+			runID := insertRunningRun(t, f)
+			calls := entry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{
+				{
+					Name: "Bash", Arg: "go test ./...", Detail: "ok  internal/a", State: factory.ToolOK, ID: "t1",
+					Input: `{"command":"go test ./..."}`, InputCut: 2, Output: "ok  internal/a\nok  internal/b", OutputCut: 9,
+				},
+				{Name: "Read", Arg: "main.go", State: factory.ToolOK, ID: "t2", Input: `{"file_path":"main.go"}`, Waiting: true},
+			}}, start)
+			if _, err := f.store.AddRunEntry(t.Context(), runID, calls); err != nil {
+				t.Fatal(err)
+			}
+			if tt.end {
+				if _, err := f.store.EndRun(t.Context(), runID, factory.RunDone, "", start); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// When reading G-1 and its agent's run
+			item := toolsOf(detailOf(t, f).Run.Entries)
+			code, body := getAuthed(t, f, "/api/work-items/G-1/agents/"+latestRun(t, f).Station+"/1")
+			var agent struct {
+				Entries []map[string]any `json:"entries"`
+			}
+			if err := json.Unmarshal([]byte(body), &agent); err != nil {
+				t.Fatalf("agent = %d %s: %v", code, body, err)
+			}
+
+			// Then both show the answered command as it ended and the waiting one as the run's status says
+			want := []any{[]any{
+				map[string]any{"name": "Bash", "arg": "go test ./...", "detail": "ok  internal/a", "state": "ok"},
+				map[string]any{"name": "Read", "arg": "main.go", "detail": tt.detail, "state": tt.state},
+			}}
+			for name, got := range map[string][]any{"work item": item, "agent": toolsOf(agent.Entries)} {
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("tools of the %s (-want +got):\n%s", name, diff)
+				}
+			}
+		})
+	}
+}

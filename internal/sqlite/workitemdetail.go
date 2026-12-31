@@ -14,9 +14,10 @@ import (
 // WorkItemDetail is a work item with its change count, its latest run with that run's entries when it has one, and
 // its agents.
 type WorkItemDetail struct {
-	Item    factory.WorkItem
-	Seq     int64
-	Run     *factory.Run
+	Item factory.WorkItem
+	Seq  int64
+	Run  *factory.Run
+	// Entries are Run's entries, its tools entries without the calls' inputs and answers.
 	Entries []factory.Entry
 	// Agents holds the latest run of each agent, one per visit to a station, in the order the agents first started.
 	Agents []factory.Run
@@ -122,7 +123,8 @@ func nullInt(n sql.NullInt64) *int {
 	return &v
 }
 
-// WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none.
+// WorkItemDetail returns the work item letter-number read in one snapshot, or ErrNotFound when there is none. The
+// latest run's tools entries leave out the calls' inputs and answers.
 func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (WorkItemDetail, error) {
 	ref := factory.Ref(letter, number)
 	tx, err := s.reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -195,7 +197,7 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
 	detail.Run = &r
-	detail.Entries, err = runEntries(ctx, q, runRow.ID)
+	detail.Entries, err = chatEntries(ctx, q, runRow.ID)
 	if err != nil {
 		return WorkItemDetail{}, fmt.Errorf("read work item %s: %w", ref, err)
 	}
@@ -211,12 +213,14 @@ func (s *Store) WorkItemDetail(ctx context.Context, letter string, number int) (
 
 // AgentRun is one agent's latest run with that run's entries.
 type AgentRun struct {
-	Run     factory.Run
+	Run factory.Run
+	// Entries are Run's entries, its tools entries without the calls' inputs and answers.
 	Entries []factory.Entry
 }
 
 // AgentRun returns the latest run of agent agentNumber at station of the work item letter-number, with its entries,
-// read in one snapshot. An unknown work item or agent answers ErrNotFound.
+// read in one snapshot; its tools entries leave out the calls' inputs and answers. An unknown work item or agent
+// answers ErrNotFound.
 func (s *Store) AgentRun(ctx context.Context, letter string, number int, station string, agentNumber int) (AgentRun,
 	error,
 ) {
@@ -242,7 +246,7 @@ func agentRun(ctx context.Context, q *Queries, letter string, number int, statio
 	if err != nil {
 		return AgentRun{}, err
 	}
-	entries, err := runEntries(ctx, q, r.ID)
+	entries, err := chatEntries(ctx, q, r.ID)
 	if err != nil {
 		return AgentRun{}, err
 	}

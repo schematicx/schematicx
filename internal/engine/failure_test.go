@@ -224,8 +224,12 @@ func TestRunOnce_StoresACallWhoseResultWasOverTheLineLimitInItsPlaceAsAnsweredWi
 	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
 	}
+	entries, err := f.store.RunEntries(t.Context(), d.Run.ID)
+	if err != nil {
+		t.Fatalf("read the run's entries: %v", err)
+	}
 	var tools []factory.ToolsData
-	for _, e := range d.Entries {
+	for _, e := range entries {
 		if e.Kind != factory.KindTools {
 			continue
 		}
