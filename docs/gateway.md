@@ -60,7 +60,8 @@ gateway answers every read of Jira with an error saying it holds no Jira access.
 
 - `site` (required) is the site's `https` address, as in the engine's `config.yaml`.
 - `token_env` names the variable holding the access; `JIRA_AUTHORIZATION` when left out. It may not start with
-  `SCHEMATICX_` nor be the GitHub token's `token_env`.
+  `SCHEMATICX_` nor be a variable a GitHub token is read from: the main or an identity's `token_env`, `GITHUB_TOKEN`,
+  `GH_TOKEN` or their `_ENTERPRISE_` forms.
 
 The variable holds the base64 of `<name>@<domain>:<api-token>`, the account's e-mail address and an Atlassian API
 token joined by a colon. The gateway sends it unchanged as `Authorization: Basic <value>`, and reads it once at start:

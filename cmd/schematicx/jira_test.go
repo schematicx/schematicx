@@ -86,6 +86,8 @@ func (j *stubJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"author": map[string]any{"accountId": adders[key]}, "created": "2026-12-01T10:00:00.000+0000",
 			"items": []any{map[string]any{"field": "labels", "fromString": "", "toString": "factory:minimal ready"}},
 		}}}
+	case strings.HasPrefix(path, "/rest/api/3/issue/ABC-"):
+		answer = stubJiraIssue(strings.TrimPrefix(path, "/rest/api/3/issue/ABC-"), "A widget")
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"errorMessages":["Issue does not exist"]}`)

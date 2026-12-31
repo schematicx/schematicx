@@ -26,7 +26,7 @@ const defaultRetryWait = 5 * time.Second
 const maxBodyBytes = 32 << 20
 
 // issueFields are the fields of an issue a Client asks Jira for.
-const issueFields = "summary,description,labels,status,reporter,created"
+const issueFields = "summary,description,labels,status,creator,reporter,created"
 
 // Client calls Jira Cloud's REST API v3 at a site with an access, sent as Basic authorization.
 type Client struct {
@@ -41,6 +41,8 @@ type Client struct {
 	// limitedUntil is when Jira's last 429, refused, lets c call again.
 	limitedUntil time.Time
 	refused      error
+	// own is the access's account once read; the access never changes, so neither does it.
+	own string
 }
 
 // NewClient is a Client of the Jira site (https://example.atlassian.net) sending authorization, as it is, as
@@ -63,7 +65,9 @@ type Fields struct {
 	Description json.RawMessage `json:"description,omitempty"`
 	Labels      []string        `json:"labels"`
 	Status      Status          `json:"status"`
-	Reporter    *User           `json:"reporter,omitempty"`
+	// Creator is who created the issue; unlike Reporter, nobody can set it to someone else.
+	Creator  *User `json:"creator,omitempty"`
+	Reporter *User `json:"reporter,omitempty"`
 	// Created is when the issue was created, as Jira writes it (2026-12-01T10:00:00.000+0000).
 	Created string `json:"created"`
 }
@@ -89,6 +93,14 @@ type History struct {
 	Author  User          `json:"author"`
 	Created string        `json:"created"`
 	Items   []HistoryItem `json:"items"`
+}
+
+// Changelog is an issue's changes and the account of the access that read them.
+type Changelog struct {
+	// Own is the accountId of the access's account.
+	Own string `json:"own"`
+	// Histories are the issue's changes, oldest first.
+	Histories []History `json:"histories"`
 }
 
 // HistoryItem is one field a History changed; for labels, FromString and ToString list the labels split by spaces.
@@ -132,8 +144,13 @@ func (c *Client) GetIssue(ctx context.Context, key string) (Issue, error) {
 	return issue, nil
 }
 
-// Changelog returns every change of the issue with key (ABC-12), oldest first, reading it page by page.
-func (c *Client) Changelog(ctx context.Context, key string) ([]History, error) {
+// Changelog returns every change of the issue with key (ABC-12), reading it page by page, with the access's account;
+// it fails while that account is unknown.
+func (c *Client) Changelog(ctx context.Context, key string) (Changelog, error) {
+	own, err := c.Myself(ctx)
+	if err != nil {
+		return Changelog{}, err
+	}
 	var histories []History
 	for {
 		query := url.Values{"startAt": {strconv.Itoa(len(histories))}, "maxResults": {"100"}}
@@ -143,21 +160,33 @@ func (c *Client) Changelog(ctx context.Context, key string) ([]History, error) {
 			IsLast bool      `json:"isLast"`
 		}
 		if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/changelog", query, &page); err != nil {
-			return nil, fmt.Errorf("read the changelog of Jira issue %s: %w", key, err)
+			return Changelog{}, fmt.Errorf("read the changelog of Jira issue %s: %w", key, err)
 		}
 		histories = append(histories, page.Values...)
 		if page.IsLast || len(page.Values) == 0 || len(histories) >= page.Total {
-			return histories, nil
+			return Changelog{Own: own, Histories: histories}, nil
 		}
 	}
 }
 
-// Myself returns the accountId of the account the access belongs to.
+// Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
 func (c *Client) Myself(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	own := c.own
+	c.mu.Unlock()
+	if own != "" {
+		return own, nil
+	}
 	var me User
 	if err := c.get(ctx, "/rest/api/3/myself", nil, &me); err != nil {
 		return "", fmt.Errorf("read Jira's account of the access: %w", err)
 	}
+	if me.AccountID == "" {
+		return "", errors.New("read Jira's account of the access: Jira named no account")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.own = me.AccountID
 	return me.AccountID, nil
 }
 

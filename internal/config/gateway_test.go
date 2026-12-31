@@ -175,6 +175,14 @@ func TestLoadGateway_RefusesAWrongJiraBlockNamingWhatIsWrong(t *testing.T) {
 			"the GitHub token's token_env", base + "jira:\n  site: https://a.atlassian.net\n  token_env: GITHUB_TOKEN\n",
 			"GITHUB_TOKEN",
 		},
+		{
+			"the GitHub token's own token_env", base + "token_env: ACME_GITHUB\njira:\n  site: https://a.atlassian.net\n" +
+				"  token_env: ACME_GITHUB\n", "ACME_GITHUB",
+		},
+		{
+			"an identity's token_env", base + "identities:\n  altair: { token_env: ALTAIR_TOKEN }\njira:\n" +
+				"  site: https://a.atlassian.net\n  token_env: ALTAIR_TOKEN\n", "ALTAIR_TOKEN is identity altair's",
+		},
 		{"an unknown key", base + "jira:\n  site: https://a.atlassian.net\n  projects: [ABC]\n", "projects"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

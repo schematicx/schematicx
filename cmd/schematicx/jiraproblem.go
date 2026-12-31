@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/jira"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
@@ -18,6 +20,11 @@ func jiraProblem(tokenEnv string) func(error) *workitem.GitHubProblem {
 		var urlErr *url.Error
 		var bodyErr *jira.BodyReadError
 		switch {
+		case errors.Is(err, gateway.ErrNoJira):
+			return &workitem.GitHubProblem{
+				Tool: config.GatewayFile,
+				Fix:  "give the gateway's " + config.GatewayFile + " a jira block and restart the gateway",
+			}
 		case errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden):
 			return &workitem.GitHubProblem{
 				Tool: tokenEnv,

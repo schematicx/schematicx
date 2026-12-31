@@ -141,6 +141,27 @@ func TestSetRepo_RefusesToChangeTheRepoOfAGitHubIssueBeforeItsBranchIsMade(t *te
 	}
 }
 
+func TestSetRepo_RefusesToChangeTheRepoOfAJiraTicketBeforeItsBranchIsMade(t *testing.T) {
+	t.Parallel()
+
+	// Given a run of G-1, from Jira ticket ABC-7 whose project's repo is acme/widgets, with no branch made yet, at a
+	// station listing set_repo
+	item := ticketlessItem()
+	item.Ticket = &factory.Ticket{Tracker: "jira", Key: "ABC-7", TrackerID: "10007", State: factory.InProgress}
+	f, runID := setRepoFixture(t, item)
+
+	// When its agent calls set_repo with acme/other
+	answer := call(t, runTools(t, f, runID), "set_repo", `{"repo":"acme/other"}`)
+
+	// Then it is refused and the repo stays acme/widgets
+	if !answer.IsError {
+		t.Errorf("set_repo = %+v, want a refusal", answer)
+	}
+	if d := detail(t, f.store); d.Item.Repo != "acme/widgets" {
+		t.Errorf("work item repo = %q, want acme/widgets", d.Item.Repo)
+	}
+}
+
 func TestSetRepo_RefusesToChangeTheRepoOnceASpawnedAgentEndedWithABranch(t *testing.T) {
 	t.Parallel()
 

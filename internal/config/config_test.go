@@ -927,6 +927,12 @@ func TestLoad_RefusesAWrongJiraBlockNamingWhatIsWrong(t *testing.T) {
 			"repo: acme/widgets }]\n", "twice"},
 		{"a repo repos does not list", site + "  projects: [{ key: ABC, repo: acme/gadgets }]\n", "acme/gadgets"},
 		{"trusted accounts that are no list", site + project + "  trusted_account_ids: ann\n", "trusted_account_ids"},
+		{"the GitHub token's token_env", site + "  token_env: GITHUB_TOKEN\n" + project, "GITHUB_TOKEN"},
+		{"the token_env gh reads", site + "  token_env: GH_TOKEN\n" + project, "GH_TOKEN"},
+		{
+			"an identity's token_env", site + "  token_env: ALTAIR_TOKEN\n" + project +
+				"identities:\n  altair: { token_env: ALTAIR_TOKEN }\n", "ALTAIR_TOKEN is identity altair's",
+		},
 		{"a token_env kept for the program", site + "  token_env: SCHEMATICX_JIRA\n" + project, "SCHEMATICX_JIRA"},
 		{"an unknown key", site + project + "  trusted_logins: [ann]\n", "trusted_logins"},
 	} {

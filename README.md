@@ -83,10 +83,11 @@ is in [docs/definition.md](docs/definition.md). Two examples ship with the binar
 
 Work can also start from a Jira Cloud site's tickets. Give `config.yaml` a `jira` block with the `site`, the
 `projects` polled, each with its `key` and the `repo` its work is done in, the `trusted_account_ids` whose labels
-start work, and optionally `token_env`, the variable holding the access (`JIRA_AUTHORIZATION` when left out). A
-trusted account's `factory:<key>` label on a ticket starts work, within about a minute or two. The gateway alone
-reads the access, the base64 of `<name>@<domain>:<api-token>`; a gateway of its own takes `site` and `token_env` in
-its `gateway.yaml`. The factory only reads Jira. See [docs/engine.md](docs/engine.md#jira) and
+start work, and optionally `token_env`, the variable holding the access (`JIRA_AUTHORIZATION` when left out). A ticket
+needs two labels, both added by a trusted account: `factory:<key>` and the `starts_on.label` of the station to start
+at, such as `factory:minimal` and `ready` for the `minimal` example. Work starts within about a minute or two. The
+gateway alone reads the access, the base64 of `<name>@<domain>:<api-token>`; a gateway of its own takes `site` and
+`token_env` in its `gateway.yaml`. The factory only reads Jira. See [docs/engine.md](docs/engine.md#jira) and
 [docs/gateway.md](docs/gateway.md#jira).
 
 ## Agents and accounts

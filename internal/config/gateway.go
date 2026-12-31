@@ -130,15 +130,15 @@ func parseGateway(data []byte) (Gateway, error) {
 	if g.IdentityOrder, _, err = namedOrder(data); err != nil {
 		return Gateway{}, err
 	}
-	if g.Jira, err = gatewayJira(f.Jira, g.TokenEnv); err != nil {
+	if g.Jira, err = gatewayJira(f.Jira, g.TokenEnv, g.Identities); err != nil {
 		return Gateway{}, err
 	}
 	return g, nil
 }
 
 // gatewayJira checks the jira block: a site as CheckJiraSite wants and a token_env, DefaultJiraTokenEnv when left out,
-// that is neither the program's own nor the GitHub token's. Nil gives nil.
-func gatewayJira(f *fileGatewayJira, gitHubTokenEnv string) (*GatewayJira, error) {
+// that is neither the program's own nor a GitHub token's. Nil gives nil.
+func gatewayJira(f *fileGatewayJira, gitHubTokenEnv string, ids map[string]Identity) (*GatewayJira, error) {
 	if f == nil {
 		return nil, nil
 	}
@@ -149,13 +149,12 @@ func gatewayJira(f *fileGatewayJira, gitHubTokenEnv string) (*GatewayJira, error
 	if j.TokenEnv == "" {
 		j.TokenEnv = DefaultJiraTokenEnv
 	}
-	switch {
-	case strings.HasPrefix(j.TokenEnv, "SCHEMATICX_"):
+	if strings.HasPrefix(j.TokenEnv, "SCHEMATICX_") {
 		return nil, fmt.Errorf("jira's token_env %s starts with SCHEMATICX_, kept for the program's own settings; "+
 			"pick another variable", j.TokenEnv)
-	case j.TokenEnv == gitHubTokenEnv:
-		return nil, fmt.Errorf("jira's token_env %s is the GitHub token's; give the Jira access its own variable",
-			j.TokenEnv)
+	}
+	if err := checkJiraAccessIsNotGitHubs(j.TokenEnv, gitHubTokenEnv, ids); err != nil {
+		return nil, err
 	}
 	return j, nil
 }

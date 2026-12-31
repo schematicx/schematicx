@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -202,7 +203,7 @@ func TestApartPrograms_TheEngineAndTheRunnerReachNoGitHubKeyAndOnlyTheirAllowedA
 	// altair's token and with a gh on PATH that records its calls, a gateway beside them holding GITHUB_TOKEN and
 	// ALTAIR_TOKEN with marker values in front of a fake GitHub that admits issue 7 as M-1 and merges PR #5, and knows
 	// altair's token as altair-bot, and holding the Jira access in JIRA_AUTHORIZATION with a marker value, on a home
-	// whose minimal factory builds M-1 and opens its PR at build and merges it at merge, and a claude that commits and
+	// whose config.yaml polls Jira and whose minimal factory builds M-1 and opens its PR at build and merges it at merge, and a claude that commits and
 	// calls open_pr at build and merge_pr at merge, recording its environment
 	const mainMarker, identityMarker = "ghp_main-marker-5f1c", "ghp_altair-marker-9d2e"
 	const jiraMarker = "amlyYS1hY2Nlc3MtbWFya2VyLTRiN2E="
@@ -249,10 +250,20 @@ finish_ok; cat '`+stream+"'")
 	if err := os.Chmod(filepath.Join(bin, "gh"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	jiraServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	var jiraSearches atomic.Int64
+	jiraServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rest/api/3/search/jql" {
+			jiraSearches.Add(1)
+		}
 		_, _ = io.WriteString(w, `{"accountId":"acc-factory","issues":[]}`)
 	}))
 	t.Cleanup(jiraServer.Close)
+	rewriteConfig(t, home, func(c *config.Config) {
+		c.Jira = &config.Jira{
+			Site: jiraServer.URL, TokenEnv: config.DefaultJiraTokenEnv,
+			Projects: []config.JiraProject{{Key: "ABC", Repo: "acme/widgets"}},
+		}
+	})
 	engine := childEngine{Home: home, Listen: freeAddress(t), Log: true}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen,
 		"may_merge: [acme/widgets]\nidentities:\n  altair: { token_env: ALTAIR_TOKEN }\n"+
@@ -285,12 +296,17 @@ finish_ok; cat '`+stream+"'")
 	runnerWall := walled(t, engine.Listen, runnerProbe)
 	runnerProcess := startChild(t, apartEnv(bin, keys, append(runnerWall, childRunnerEnv+"="+string(runnerValue))...))
 
-	// When the engine runs M-1 until it ends, the engine's and the runner's environments are read, and the runner and
+	// When the engine runs M-1 until it ends and has searched Jira through the gateway, the engine's and the runner's environments are read, and the runner and
 	// the engine stop
 	cookie := signInCookie(t, base, token)
 	detail := waitDetail(t, base, cookie, "an end", func(d detailWire) bool {
 		return d.Status == "done" || d.Status == "failed"
 	})
+	for deadline := time.Now().Add(30 * time.Second); jiraSearches.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the engine searched no Jira within 30s; stderr %q", engineProcess.stderr.String())
+		}
+	}
 	environs := map[string]string{}
 	for name, c := range map[string]*childProcess{"engine": engineProcess, "runner": runnerProcess} {
 		if environ, ok := environOf(t, c); ok {

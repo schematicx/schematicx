@@ -3,6 +3,7 @@ package jira
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +20,7 @@ const TrackerName = "jira"
 type API interface {
 	Search(ctx context.Context, jql string) ([]Issue, error)
 	GetIssue(ctx context.Context, key string) (Issue, error)
-	Changelog(ctx context.Context, key string) ([]History, error)
+	Changelog(ctx context.Context, key string) (Changelog, error)
 }
 
 var _ API = (*Client)(nil)
@@ -76,34 +77,73 @@ func (tr Tracker) Read(ctx context.Context, key string) (factory.Ticket, error) 
 	return tr.ticket(issue), nil
 }
 
-// StartedBy returns, per label of the issue with key (ABC-12), the accountId of whoever last added it: the newest change
-// whose labels after it hold the label and before it did not.
+// StartedBy returns, per label the issue with key (ABC-12) has, the accountId of whoever last added it, or OwnAccount for
+// the account of the access that read the changelog. The labels it was created with, which Jira logs no change for, were
+// added by its creator.
 func (tr Tracker) StartedBy(ctx context.Context, key string) (map[string]string, error) {
 	if err := checkKey(key); err != nil {
 		return nil, err
 	}
-	histories, err := tr.api.Changelog(ctx, key)
+	// Read before the changelog: a label added between the two then has its change, and is not taken for the creator's.
+	issue, err := tr.api.GetIssue(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(histories, func(a, b History) int {
-		return parseTime(a.Created).Compare(parseTime(b.Created))
-	})
-	adders := map[string]string{}
-	for _, h := range histories {
-		for _, item := range h.Items {
-			if item.Field != "labels" {
-				continue
-			}
-			before := strings.Fields(item.FromString)
-			for _, label := range strings.Fields(item.ToString) {
-				if !slices.Contains(before, label) {
-					adders[label] = h.Author.AccountID
-				}
-			}
+	changelog, err := tr.api.Changelog(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if changelog.Own == "" {
+		return nil, fmt.Errorf("read who labelled %s: the account of the Jira access is unknown", key)
+	}
+	adders := lastAdders(issue, changelog.Histories)
+	for label, account := range adders {
+		if account == changelog.Own {
+			adders[label] = OwnAccount
 		}
 	}
 	return adders, nil
+}
+
+// lastAdders is, per label issue has after histories, the accountId of whoever last added it.
+func lastAdders(issue Issue, histories []History) map[string]string {
+	histories = slices.Clone(histories)
+	slices.SortStableFunc(histories, func(a, b History) int {
+		return parseTime(a.Created).Compare(parseTime(b.Created))
+	})
+	createdWith := issue.Fields.Labels
+	type change struct {
+		author        string
+		before, after []string
+	}
+	var changes []change
+	for _, h := range histories {
+		for _, item := range h.Items {
+			if item.Field == "labels" {
+				changes = append(changes, change{
+					h.Author.AccountID, strings.Fields(item.FromString), strings.Fields(item.ToString),
+				})
+			}
+		}
+	}
+	if len(changes) > 0 {
+		createdWith = changes[0].before
+	}
+	adders := map[string]string{}
+	if issue.Fields.Creator != nil {
+		for _, label := range createdWith {
+			adders[label] = issue.Fields.Creator.AccountID
+		}
+	}
+	for _, c := range changes {
+		maps.DeleteFunc(adders, func(label, _ string) bool { return !slices.Contains(c.after, label) })
+		for _, label := range c.after {
+			if !slices.Contains(c.before, label) {
+				adders[label] = c.author
+			}
+		}
+	}
+	return adders
 }
 
 // SetState answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.

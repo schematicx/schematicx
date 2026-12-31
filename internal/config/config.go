@@ -327,6 +327,11 @@ func parse(data []byte) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	if c.Jira != nil {
+		if err := checkJiraAccessIsNotGitHubs(c.Jira.TokenEnv, "", c.Identities); err != nil {
+			return Config{}, err
+		}
+	}
 	if err := checkJiraAccessIsItsOwn(c); err != nil {
 		return Config{}, err
 	}
@@ -395,6 +400,20 @@ func checkJiraAccessIsItsOwn(c Config) error {
 		if slices.Contains(c.MCPServers[name].AccessEnv(), c.Jira.TokenEnv) {
 			return fmt.Errorf("mcp server %s names %s, which holds the Jira access that only the gateway reads; "+
 				"leave it out", name, c.Jira.TokenEnv)
+		}
+	}
+	return nil
+}
+
+// checkJiraAccessIsNotGitHubs refuses a jira token_env that a GitHub token is read from, as main, an identity's token_env
+// or one of the variables GitHub's tools read: the token would go to Jira, or the Jira access to GitHub.
+func checkJiraAccessIsNotGitHubs(tokenEnv, main string, ids map[string]Identity) error {
+	if tokenEnv == main || mcpclient.HoldsGitHubToken(tokenEnv, nil) {
+		return fmt.Errorf("jira's token_env %s is the GitHub token's; give the Jira access its own variable", tokenEnv)
+	}
+	for _, name := range slices.Sorted(maps.Keys(ids)) {
+		if ids[name].TokenEnv == tokenEnv {
+			return fmt.Errorf("jira's token_env %s is identity %s's; give the Jira access its own variable", tokenEnv, name)
 		}
 	}
 	return nil

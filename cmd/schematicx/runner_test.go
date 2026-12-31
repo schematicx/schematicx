@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 )
 
@@ -149,6 +150,34 @@ func TestRunnerStart_TakesALabelledTicketThroughAStationWhoseAgentReachesOnlyThe
 	}
 	if result := stopRunner(); result.code != 0 {
 		t.Errorf("runner start = %d, stderr %q; want 0", result.code, result.stderr)
+	}
+}
+
+func TestRunnerStart_KeepsAJiraAccessInItsEnvironmentFromTheAgent(t *testing.T) {
+	// Given an engine and its gateway admitting issue 7 as M-1, a runner folder with the clone, the Jira access in
+	// JIRA_AUTHORIZATION where the runner runs, and a claude that records its environment and finishes
+	const marker = "amlyYS1ydW5uZXItbWFya2VyLTNlOGY="
+	envFile := filepath.Join(t.TempDir(), "env")
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"env > '"+envFile+"'\nfinish_ok; cat '"+stream+"'")
+	_, clone, token, opts := runHome(t)
+	base, gw := startEngineAndGateway(t, opts, "")
+	dir := t.TempDir()
+	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), dir)
+	t.Setenv(config.DefaultJiraTokenEnv, marker)
+
+	// When the runner starts and M-1 runs until it ends
+	startRunner(t, "--dir", dir, "--gateway", gw, "--name", "laptop")
+	waitDetail(t, base, signInCookie(t, base, token), "an end", func(d detailWire) bool {
+		return d.Status == "done" || d.Status == "failed"
+	})
+
+	// Then the agent ran without the access in its environment
+	if env := readBytes(t, envFile); env == "" || strings.Contains(env, marker) {
+		t.Errorf("the agent's environment = %q, want one without the Jira access", env)
 	}
 }
 

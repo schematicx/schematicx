@@ -68,8 +68,8 @@ func (s *Server) jiraChangelog(w http.ResponseWriter, r *http.Request) {
 	if !isKey {
 		return
 	}
-	histories, err := client.Changelog(r.Context(), key)
-	s.answerJira(w, r, "jira changelog", histories, err)
+	changelog, err := client.Changelog(r.Context(), key)
+	s.answerJira(w, r, "jira changelog", changelog, err)
 }
 
 func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
@@ -144,14 +144,14 @@ func (j JiraClient) GetIssue(ctx context.Context, key string) (jira.Issue, error
 	return issue, nil
 }
 
-// Changelog returns every change of the issue with key (ABC-12), oldest first.
-func (j JiraClient) Changelog(ctx context.Context, key string) ([]jira.History, error) {
-	var histories []jira.History
+// Changelog returns every change of the issue with key (ABC-12), with the account of the gateway's access.
+func (j JiraClient) Changelog(ctx context.Context, key string) (jira.Changelog, error) {
+	var changelog jira.Changelog
 	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/issues/"+url.PathEscape(key)+"/changelog", nil,
-		&histories); err != nil {
-		return nil, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
+		&changelog); err != nil {
+		return jira.Changelog{}, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
 	}
-	return histories, nil
+	return changelog, nil
 }
 
 // Myself returns the accountId of the account of the gateway's Jira access.

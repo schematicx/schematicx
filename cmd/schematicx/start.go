@@ -209,8 +209,8 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 }
 
 // newJiraPoller polls the projects of cfg's jira block for tickets labelled for the definition's factories, reading
-// them through client, each admitted as a work item of its project's repo; nil without a jira block. It trusts nobody
-// until pollJira sets its Trust.
+// them through client, each admitted as a work item of its project's repo and only on labels of the block's trusted
+// accounts; nil without a jira block.
 func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config, def *definition.Holder,
 	s *sqlite.Store, logger *slog.Logger,
 ) *workitem.Poller {
@@ -224,7 +224,8 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 		repoOf[p.Key] = servedRepoName(cfg, p.Repo)
 	}
 	return &workitem.Poller{
-		Tracker: jira.NewTracker(client.Jira(), cfg.Jira.Site), Store: s, Definition: def, Repos: projects,
+		Tracker: jira.NewTracker(client.Jira(), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
+		Store: s, Definition: def, Repos: projects,
 		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
 		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
 	}
@@ -240,18 +241,17 @@ func servedRepoName(cfg config.Config, repo string) string {
 	return repo
 }
 
-// pollJira reads the account of the gateway's Jira access, trying again every interval until it knows it, and then
-// runs poller until ctx ends, trusting the listed accounts but that one: a label the access added is the factory's own.
-func pollJira(ctx context.Context, poller *workitem.Poller, client gateway.JiraClient, listed []string,
-	interval time.Duration, logger *slog.Logger,
+// pollJira reads the account of the gateway's Jira access, trying again every interval until it can, so that a refused
+// access shows, and then runs poller until ctx ends.
+func pollJira(ctx context.Context, poller *workitem.Poller, client gateway.JiraClient, interval time.Duration,
+	logger *slog.Logger,
 ) {
 	if interval <= 0 {
 		interval = workitem.DefaultPollInterval
 	}
 	for {
-		own, err := client.Myself(ctx)
-		if err == nil && own != "" {
-			poller.Trust = jira.NewTrust(listed, own)
+		_, err := client.Myself(ctx)
+		if err == nil {
 			poller.Run(ctx)
 			return
 		}
@@ -977,7 +977,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	go func() {
 		defer close(jiraPolled)
 		if jiraPoller != nil {
-			pollJira(pollCtx, jiraPoller, throughGateway.Jira(), cfg.Jira.TrustedAccountIDs, opts.pollInterval, logger)
+			pollJira(pollCtx, jiraPoller, throughGateway.Jira(), opts.pollInterval, logger)
 		}
 	}()
 	defer func() {

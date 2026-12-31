@@ -36,8 +36,8 @@ func wireIssue(t *testing.T, tk factory.Ticket) jira.Issue {
 		ID: strconv.Itoa(10000 + number), Key: tk.Key,
 		Fields: jira.Fields{
 			Summary: tk.Title, Description: paragraphs(tk.Text), Labels: tk.Labels,
-			Status:   jira.Status{Name: string(tk.State), StatusCategory: jira.StatusCategory{Key: category[tk.State]}},
-			Reporter: &jira.User{AccountID: tk.Author}, Created: jira.FormatTime(tk.CreatedAt),
+			Status:  jira.Status{Name: string(tk.State), StatusCategory: jira.StatusCategory{Key: category[tk.State]}},
+			Creator: &jira.User{AccountID: tk.Author}, Reporter: &jira.User{AccountID: tk.Author}, Created: jira.FormatTime(tk.CreatedAt),
 		},
 	}
 }
@@ -158,6 +158,118 @@ func TestTracker_StartedByNamesTheAccountThatLastAddedEachLabel(t *testing.T) {
 	want := map[string]string{"factory:g": "carol", "ready": "dave", "bug": "erin"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("StartedBy (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_StartedByNamesTheCreatorForTheLabelsATicketWasCreatedWith(t *testing.T) {
+	created := "2026-12-01T10:00:00.000+0000"
+	tests := []struct {
+		name    string
+		labels  []string
+		changes []jira.History
+		want    map[string]string
+	}{
+		{
+			"no label changed since",
+			[]string{"factory:g", "ready"},
+			nil,
+			map[string]string{"factory:g": "ann", "ready": "ann"},
+		},
+		{
+			"bob added another later",
+			[]string{"factory:g", "ready"},
+			[]jira.History{labelAdded("bob", created, []string{"factory:g"}, "ready")},
+			map[string]string{"factory:g": "ann", "ready": "bob"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-3, created by ann, not its reporter rita, with a label no change was logged for
+			tracker, fake, _ := newTracker(t)
+			issue := wireIssue(t, factory.Ticket{Key: "ABC-3", State: factory.ToDo, Labels: tt.labels, Author: "rita"})
+			issue.Fields.Creator = &jira.User{AccountID: "ann"}
+			fake.put(issue, tt.changes)
+
+			// When reading who started ABC-3
+			got, err := tracker.StartedBy(t.Context(), "ABC-3")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Then ann added the labels it was created with
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("StartedBy (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestTracker_StartedByLeavesOutALabelTheChangelogShowsRemoved(t *testing.T) {
+	// Given ABC-3, listed with factory:g and ready by a search that has not seen that alice, who added both, removed
+	// ready again
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-3", State: factory.ToDo, Labels: []string{"factory:g", "ready"}}),
+		[]jira.History{
+			labelChange("alice", "2026-12-01T10:00:00.000+0000", nil, []string{"factory:g", "ready"}),
+			labelChange("alice", "2026-12-01T10:01:00.000+0000", []string{"factory:g", "ready"}, []string{"factory:g"}),
+		})
+
+	// When reading who started ABC-3
+	got, err := tracker.StartedBy(t.Context(), "ABC-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then only factory:g names alice
+	if diff := cmp.Diff(map[string]string{"factory:g": "alice"}, got); diff != "" {
+		t.Errorf("StartedBy (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_StartedByNeverNamesTheAccountOfTheAccessInUseAlsoAfterItChanged(t *testing.T) {
+	// Given a trust listing acc-a and acc-b, ABC-3 labelled by acc-b, and a tracker whose gateway read Jira with
+	// acc-a's access and was then restarted with acc-b's
+	fake, site := newFakeJira(t)
+	fake.accounts = map[string]string{"access-a": "acc-a", "access-b": "acc-b"}
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-3", State: factory.ToDo, Labels: []string{"ready"}}),
+		[]jira.History{labelAdded("acc-b", "2026-12-01T10:00:00.000+0000", nil, "ready")})
+	trust := jira.NewTrust([]string{"acc-a", "acc-b"})
+	restartable := &restartableAPI{jira.NewClient(site, "access-a")}
+	tracker := jira.NewTracker(restartable, site)
+	before, err := tracker.StartedBy(t.Context(), "ABC-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartable.API = jira.NewClient(site, "access-b")
+
+	// When reading who started ABC-3 again
+	after, err := tracker.StartedBy(t.Context(), "ABC-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then acc-b's label may start work only while the access was acc-a's
+	if !trust.MayStart(before["ready"]) || trust.MayStart(after["ready"]) {
+		t.Errorf("started by %v before and %v after the restart, want only the first trusted", before, after)
+	}
+}
+
+// restartableAPI is a gateway whose access a restart can change.
+type restartableAPI struct{ jira.API }
+
+func TestTracker_StartedByFailsWhileTheAccessesAccountIsUnknown(t *testing.T) {
+	// Given ABC-3, labelled by alice, in a Jira that names no account for the access
+	tracker, fake, _ := newTracker(t)
+	fake.accounts[fakeAuthorization] = ""
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-3", State: factory.ToDo, Labels: []string{"ready"}}),
+		[]jira.History{labelAdded("alice", "2026-12-01T10:00:00.000+0000", nil, "ready")})
+
+	// When reading who started ABC-3
+	got, err := tracker.StartedBy(t.Context(), "ABC-3")
+
+	// Then it fails, naming nobody
+	if err == nil || len(got) != 0 {
+		t.Errorf("StartedBy = %v, %v; want an error", got, err)
 	}
 }
 

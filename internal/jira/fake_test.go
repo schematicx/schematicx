@@ -7,13 +7,14 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/jira"
 )
 
-// fakeAuthorization is the access the fake Jira takes; any other Authorization is answered 401.
+// fakeAuthorization is the access the fake Jira takes; any Authorization of no account is answered 401.
 const fakeAuthorization = "ZmFjdG9yeUBleGFtcGxlLmNvbTpzZWNyZXQ="
 
 // pageSize is how many issues or changes the fake answers per page, so that a few already take more than one.
@@ -25,7 +26,8 @@ type fakeJira struct {
 	order     []string
 	issues    map[string]jira.Issue
 	changelog map[string][]jira.History
-	myself    string
+	// accounts is the account of each access the fake takes.
+	accounts map[string]string
 	// jqls are the JQL of each search, in order.
 	jqls []string
 }
@@ -35,16 +37,20 @@ var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory 
 // newFakeJira serves a fake Jira until the test ends and returns it and its address.
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
-	f := &fakeJira{issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{}, myself: "factory-account"}
+	f := &fakeJira{
+		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{},
+		accounts: map[string]string{fakeAuthorization: "factory-account"},
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /rest/api/3/search/jql", f.search)
 	mux.HandleFunc("GET /rest/api/3/issue/{key}", f.issue)
 	mux.HandleFunc("GET /rest/api/3/issue/{key}/changelog", f.changes)
-	mux.HandleFunc("GET /rest/api/3/myself", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]string{"accountId": f.myself})
+	mux.HandleFunc("GET /rest/api/3/myself", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"accountId": f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")]})
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Basic "+fakeAuthorization {
+		access, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Basic ")
+		if _, ok := f.accounts[access]; !ok {
 			w.WriteHeader(http.StatusUnauthorized)
 			writeJSON(w, map[string]any{"errorMessages": []string{"You are not signed in."}})
 			return

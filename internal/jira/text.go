@@ -1,10 +1,12 @@
 package jira
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // adfNode is a node of Jira's document format (ADF).
@@ -29,8 +31,9 @@ var inlineTypes = map[string]bool{
 
 // Markdown is description, a document in Jira's format (ADF), as Markdown: headings, lists, links, code, quotes,
 // rules and tables come through as Markdown, and blocks are split by a blank line. A node of a type it does not know
-// keeps its own text and that of its children, and the first of each such type is named in an HTML comment before it, so no node
-// is dropped silently. "" for no document.
+// keeps its own text and that of its children, the first of each such type named in an HTML comment before it. An HTML
+// comment stands for each such node, mention, card or the like that has no text, so no node is dropped silently. ""
+// for no document.
 func Markdown(description json.RawMessage) string {
 	if len(description) == 0 || string(description) == "null" {
 		return ""
@@ -94,14 +97,16 @@ func (w *markdownWriter) block(node adfNode) string {
 	case "table":
 		return w.table(node)
 	}
-	mark := w.unknown(node.Type)
 	parts := w.blocks(node.Content)
 	if own := attrText(node); own != "" {
 		parts = append([]string{own}, parts...)
 	}
 	text := strings.Join(parts, "\n\n")
-	if mark != "" {
-		return strings.TrimSuffix(mark+"\n"+text, "\n")
+	if text == "" {
+		return textless(node.Type)
+	}
+	if mark := w.unknown(node.Type); mark != "" {
+		return mark + "\n" + text
 	}
 	return text
 }
@@ -112,7 +117,14 @@ func (w *markdownWriter) unknown(typ string) string {
 		return ""
 	}
 	w.named[typ] = true
-	return fmt.Sprintf("<!-- Jira node %s, kept as its text -->", strings.ReplaceAll(typ, "--", "-"))
+	return nodeComment(typ, "kept as its text")
+}
+
+// textless is an HTML comment standing for a node of type typ that has no text, so that each one shows.
+func textless(typ string) string { return nodeComment(typ, "which has no text") }
+
+func nodeComment(typ, what string) string {
+	return fmt.Sprintf("<!-- Jira node %s, %s -->", strings.ReplaceAll(typ, "--", "-"), what)
 }
 
 func (w *markdownWriter) list(node adfNode) string {
@@ -222,18 +234,27 @@ func (w *markdownWriter) inline(nodes []adfNode) string {
 				line.WriteString("\\\n")
 			}
 		case "mention", "emoji", "inlineCard", "date", "status":
-			line.WriteString(attrText(node))
+			line.WriteString(cmp.Or(attrText(node), textless(node.Type)))
 		default:
-			line.WriteString(w.unknown(node.Type))
-			line.WriteString(attrText(node))
-			line.WriteString(w.inline(node.Content))
+			text := attrText(node) + w.inline(node.Content)
+			if text == "" {
+				line.WriteString(textless(node.Type))
+				continue
+			}
+			line.WriteString(w.unknown(node.Type) + text)
 		}
 	}
 	return line.String()
 }
 
-// attrText is the text, name, title or address in a node's attributes.
+// attrText is the text, name, title or address in a node's attributes, or a date node's day.
 func attrText(node adfNode) string {
+	if node.Type == "date" {
+		text, _ := node.Attrs["timestamp"].(string)
+		if millis, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return time.UnixMilli(millis).UTC().Format(time.DateOnly)
+		}
+	}
 	for _, attr := range []string{"text", "shortName", "title", "alt", "url", "timestamp"} {
 		if value, ok := node.Attrs[attr].(string); ok && value != "" {
 			return value

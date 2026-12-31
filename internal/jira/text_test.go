@@ -115,6 +115,12 @@ func TestMarkdown_WritesEachNodeKindAsMarkdown(t *testing.T) {
 				{"type":"text","text":" about "},{"type":"inlineCard","attrs":{"url":"https://example.com/x"}}]}]}`,
 			want: "ask @Ann about https://example.com/x",
 		},
+		{
+			name: "a date as its day",
+			doc: `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[
+				{"type":"text","text":"by "},{"type":"date","attrs":{"timestamp":"1798675200000"}}]}]}`,
+			want: "by 2026-12-31",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -163,6 +169,42 @@ func TestMarkdown_KeepsTheTextInAnUnknownNodesAttributes(t *testing.T) {
 		"<!-- Jira node blockCard, kept as its text -->\nhttps://example.com/spec"
 	if got != want {
 		t.Errorf("Markdown =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestMarkdown_NamesEachNodeThatHasNoText(t *testing.T) {
+	const image = `{"type":"mediaSingle","content":[{"type":"media","attrs":{"type":"file","id":"1"}}]}`
+	tests := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{
+			name: "two images",
+			doc:  `{"type":"doc","version":1,"content":[` + image + `,` + image + `]}`,
+			want: "<!-- Jira node mediaSingle, kept as its text -->\n<!-- Jira node media, which has no text -->\n\n" +
+				"<!-- Jira node media, which has no text -->",
+		},
+		{
+			name: "a mention with only an id and a card with only data",
+			doc: `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[
+				{"type":"text","text":"ask "},{"type":"mention","attrs":{"id":"acc-1"}},
+				{"type":"text","text":" about "},{"type":"inlineCard","attrs":{"data":{"@type":"Document"}}}]}]}`,
+			want: "ask <!-- Jira node mention, which has no text --> about <!-- Jira node inlineCard, which has no text -->",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a description holding tt.name
+
+			// When converting it to Markdown
+			got := jira.Markdown(json.RawMessage(tt.doc))
+
+			// Then a comment stands for each node without text
+			if got != tt.want {
+				t.Errorf("Markdown =\n%s\nwant\n%s", got, tt.want)
+			}
+		})
 	}
 }
 

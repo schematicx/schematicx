@@ -224,7 +224,7 @@ func (p *Poller) Run(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		if err := p.PollOnce(ctx); err != nil && ctx.Err() == nil {
-			p.Logger.Error("poll GitHub", "err", err)
+			p.Logger.Error("poll the tracker", "err", err)
 		}
 		select {
 		case <-ctx.Done():

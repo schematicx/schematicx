@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/definition"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/jira"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
@@ -101,6 +103,9 @@ func TestJiraProblem_NamesTheFixForEachWayJiraFails(t *testing.T) {
 		}},
 		{"down", &jira.StatusError{Code: http.StatusBadGateway}, &workitem.GitHubProblem{
 			Tool: "Jira", Fix: "wait for Jira to answer again; it answered 502 Bad Gateway",
+		}},
+		{"a gateway without Jira", fmt.Errorf("read Jira: %w", gateway.ErrNoJira), &workitem.GitHubProblem{
+			Tool: "gateway.yaml", Fix: "give the gateway's gateway.yaml a jira block and restart the gateway",
 		}},
 		{"one missing project", &jira.StatusError{Code: http.StatusNotFound}, nil},
 	}
