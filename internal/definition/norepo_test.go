@@ -1,6 +1,8 @@
 package definition_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/schematicx/schematicx/internal/definition"
@@ -202,4 +204,54 @@ func TestRead_EndsTheSpawnWalkOnACycleWhenTheFactoryHasNoDepthLimit(t *testing.T
 	if err != nil {
 		t.Errorf("Read: %v, want it accepted", err)
 	}
+}
+
+func TestRead_EndsTheSpawnWalkOnADenseGraphOfSpawnsWhenTheFactoryHasNoDepthLimit(t *testing.T) {
+	// Given a factory with no spawn depth limit whose hand-started s0 and twelve more stations, all listing Read,
+	// each spawn at every other one, and no station needs a repo
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml",
+		"name: Minimal\nletter: M\ncolor: red\nspawn_limits: { depth: none }\n")
+	const count = 13
+	for i := range count {
+		var others []string
+		for j := range count {
+			if j != i {
+				others = append(others, fmt.Sprintf("s%d", j))
+			}
+		}
+		start := ""
+		if i == 0 {
+			start = "starts_on: { manual: true }\n"
+		}
+		writeFile(t, dir, fmt.Sprintf("factories/minimal/stations/s%d.md", i), "---\n"+start+
+			"tools: [Read]\nspawns: ["+strings.Join(others, ", ")+"]\nnext: end\n---\nS.\n")
+	}
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+	// Then it ends and is accepted
+	if err != nil {
+		t.Errorf("Read: %v, want it accepted", err)
+	}
+}
+
+func TestRead_RefusesASpawnAtABuildingStationByTheShortestWayToTheStationThatSpawnsIt(t *testing.T) {
+	// Given a factory with spawn depth 2 whose hand-started triage, listing Read, spawns at research and at design,
+	// research spawns at design too, and design spawns at implement, which lists Edit
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/triage.md", "---\nstarts_on: { manual: true }\n"+
+		"tools: [Read]\nspawns: [research, design]\nnext: end\n---\nT.\n")
+	writeFile(t, dir, "factories/minimal/stations/research.md", "---\ntools: [Read]\nspawns: [design]\nnext: end\n---\nR.\n")
+	writeFile(t, dir, "factories/minimal/stations/design.md", "---\ntools: [Read]\nspawns: [implement]\nnext: end\n---\nD.\n")
+	writeFile(t, dir, "factories/minimal/stations/implement.md", "---\ntools: [Read, Edit]\nnext: end\n---\nI.\n")
+
+	// When reading the definition
+	_, err := definition.Read(dir)
+
+	// Then it is refused naming implement reached two levels down, through design spawned by triage
+	assertProblemMessage(t, err, "factories/minimal/stations/triage.md", "starts_on.manual",
+		"reaches implement, which needs one, by triage spawning design spawning implement before any station "+
+			"listing set_repo")
 }

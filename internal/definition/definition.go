@@ -169,7 +169,7 @@ func (r *reader) readFactory(key string) factory.Factory {
 // of at least 1; anything else is refused and left out.
 func (r *reader) spawnLimit(file, key string, node yaml.Node) factory.SpawnLimit {
 	value := resolve(&node)
-	if value.Kind == 0 || value.ShortTag() == "!!null" {
+	if value.Kind == 0 {
 		return 0
 	}
 	if value.ShortTag() == "!!str" && value.Value == "none" {
@@ -180,8 +180,21 @@ func (r *reader) spawnLimit(file, key string, node yaml.Node) factory.SpawnLimit
 		return factory.SpawnLimit(n)
 	}
 	r.add(file, "spawn_limits."+key, fmt.Sprintf(
-		"spawn_limits.%s is %s; it must be a whole number of at least 1 or none", key, value.Value))
+		"spawn_limits.%s is %s; it must be a whole number of at least 1 or none", key, describeValue(value)))
 	return 0
+}
+
+// describeValue is node as a refusal names it: a scalar's text, or what kind of value it is when it has none.
+func describeValue(node *yaml.Node) string {
+	switch {
+	case node.Kind == yaml.SequenceNode:
+		return "a list"
+	case node.Kind == yaml.MappingNode:
+		return "a map"
+	case node.ShortTag() == "!!null" || strings.TrimSpace(node.Value) == "":
+		return "empty"
+	}
+	return node.Value
 }
 
 func (r *reader) readStation(file, path string) factory.Station {
@@ -429,8 +442,7 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 			if station.Lists("set_repo") {
 				continue
 			}
-			r.checkSpawnsBeforeSetRepo(rel, start.Name, f.SpawnDepth(), stations, station, pathTo(from, station.Name),
-				[]string{station.Name})
+			r.checkSpawnsBeforeSetRepo(rel, start.Name, f.SpawnDepth(), stations, station, pathTo(from, station.Name))
 			// Skips are not followed: skip conditions read a PR or a review's pass, which need the repo.
 			for _, target := range exitsOf(station) {
 				if _, seen := from[target]; !seen {
@@ -444,23 +456,35 @@ func (r *reader) checkRepoBeforeBuild(rel string, f factory.Factory) {
 
 // checkSpawnsBeforeSetRepo refuses a spawn by station, reached by path, at a station that needs a repo, down to depth
 // levels below the main line. A spawned station listing set_repo stops the walk below it, as its agent can set the
-// repo before it spawns. A station already on onPath, the stations from the main line down to station, ends the walk
-// too: what it spawns was walked from its first visit.
+// repo before it spawns. The walk is breadth first and visits each station once, at its shortest depth: a deeper visit
+// can spawn nothing a shallower one can't, and following every way would take factorial time on a dense graph.
 func (r *reader) checkSpawnsBeforeSetRepo(
 	rel, start string, depth factory.SpawnLimit, stations map[string]factory.Station, station factory.Station,
-	path string, onPath []string,
+	path string,
 ) {
-	for _, spawned := range station.Spawns {
-		target, ok := stations[spawned]
-		if !ok {
-			continue
-		}
-		way := path + " spawning " + spawned
-		switch {
-		case target.NeedsRepo():
-			r.addRepoBeforeBuild(rel, start, spawned, way)
-		case !target.Lists("set_repo") && !depth.Reached(len(onPath)) && !slices.Contains(onPath, spawned):
-			r.checkSpawnsBeforeSetRepo(rel, start, depth, stations, target, way, append(slices.Clip(onPath), spawned))
+	type visit struct {
+		station factory.Station
+		level   int
+		way     string
+	}
+	seen := map[string]bool{station.Name: true}
+	queue := []visit{{station: station, level: 0, way: path}}
+	for len(queue) > 0 {
+		at := queue[0]
+		queue = queue[1:]
+		for _, spawned := range at.station.Spawns {
+			target, ok := stations[spawned]
+			if !ok || seen[spawned] {
+				continue
+			}
+			seen[spawned] = true
+			way := at.way + " spawning " + spawned
+			switch {
+			case target.NeedsRepo():
+				r.addRepoBeforeBuild(rel, start, spawned, way)
+			case !target.Lists("set_repo") && !depth.Reached(at.level+1):
+				queue = append(queue, visit{station: target, level: at.level + 1, way: way})
+			}
 		}
 	}
 }
