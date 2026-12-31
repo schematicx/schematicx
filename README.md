@@ -87,7 +87,8 @@ start work, and optionally `token_env`, the variable holding the access (`JIRA_A
 needs two labels, both added by a trusted account: `factory:<key>` and the `starts_on.label` of the station to start
 at, such as `factory:minimal` and `ready` for the `minimal` example. Work starts within about a minute or two. The
 gateway alone reads the access, the base64 of `<name>@<domain>:<api-token>`; a gateway of its own takes `site` and
-`token_env` in its `gateway.yaml`. The factory only reads Jira. See [docs/engine.md](docs/engine.md#jira) and
+`token_env` in its `gateway.yaml`. The factory moves the ticket to In progress
+and Done and comments each pull request's link on it. See [docs/engine.md](docs/engine.md#jira) and
 [docs/gateway.md](docs/gateway.md#jira).
 
 ## Agents and accounts
