@@ -46,6 +46,29 @@ describe("TrackerLinks", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it.each(["http://localhost:8080/browse/PROJ-12", "http://127.0.0.2:8080/browse/PROJ-12", "http://[::1]:8080/browse/PROJ-12"])(
+    "Given a jira link on this machine, %s When it renders Then it shows the key as a link",
+    (url) => {
+      // When
+      render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url }]} />);
+
+      // Then
+      expect(screen.getByRole("link").getAttribute("href")).toBe(url);
+    },
+  );
+
+  it.each(["http://jira.example/browse/PROJ-12", "http://127.0.0.1.example/browse/PROJ-12", "http://localhost.example/browse/PROJ-12"])(
+    "Given a jira link over http to another machine, %s When it renders Then it shows the key as plain text, not a link",
+    (url) => {
+      // When
+      render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url }]} />);
+
+      // Then
+      expect(screen.queryByRole("link")).toBeNull();
+      expect(screen.getByText("PROJ-12")).toBeTruthy();
+    },
+  );
+
   it("Given no links When it renders Then it draws nothing", () => {
     // When
     const { container } = render(<TrackerLinks links={[]} />);

@@ -136,8 +136,19 @@ func (c *Client) Jira(site string) JiraClient {
 	return JiraClient{client: &own, site: jiraSiteName(site)}
 }
 
-// jiraSiteName is site in the one form the engine and the gateway compare.
-func jiraSiteName(site string) string { return strings.ToLower(strings.TrimSuffix(site, "/")) }
+// jiraSiteName is site in the one form the engine and the gateway compare: lower case, without a closing slash or its
+// scheme's default port.
+func jiraSiteName(site string) string {
+	name := strings.ToLower(strings.TrimSuffix(site, "/"))
+	u, err := url.Parse(name)
+	if err != nil {
+		return name
+	}
+	if port := u.Port(); (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		return strings.TrimSuffix(name, ":"+port)
+	}
+	return name
+}
 
 // get answers the gateway's action below jiraPrefix for j's site into into.
 func (j JiraClient) get(ctx context.Context, action string, query url.Values, into any) error {

@@ -201,6 +201,35 @@ func TestJiraClient_IsRefusedByAGatewayReadingAnotherSiteBeforeAnythingReachesJi
 	}
 }
 
+func TestJiraClient_TellsSitesApartByTheirOriginAlone(t *testing.T) {
+	tests := []struct {
+		name, engines, gateways string
+		same                    bool
+	}{
+		{"https port spelled out", "https://acme.atlassian.net", "https://acme.atlassian.net:443", true},
+		{"http port spelled out", "http://127.0.0.1:80", "http://127.0.0.1", true},
+		{"case and a closing slash", "https://ACME.atlassian.net/", "https://acme.atlassian.net", true},
+		{"another port", "https://acme.atlassian.net", "https://acme.atlassian.net:8443", false},
+		{"the other scheme's port", "https://localhost:80", "https://localhost", false},
+		{"another scheme", "http://localhost", "https://localhost", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a gateway reading one spelling of a site and an engine whose settings name the other
+			client := jiraGateway(t, tt.gateways, &bytes.Buffer{}).Jira(tt.engines)
+
+			// When the engine reads an issue by a key the gateway refuses once the sites agree, before it asks Jira
+			_, err := client.GetIssue(t.Context(), "no-key")
+
+			// Then the gateway refuses the site only when it is another origin
+			var other *gateway.OtherJiraSiteError
+			if err == nil || errors.As(err, &other) == tt.same {
+				t.Errorf("GetIssue = %v, want an *OtherJiraSiteError: %t", err, !tt.same)
+			}
+		})
+	}
+}
+
 func TestNew_KeepsTheJiraAccessFromTheProgramsTheGatewayStarts(t *testing.T) {
 	for _, tc := range []struct {
 		program string

@@ -17,7 +17,7 @@ import (
 func newMemory(*testing.T) trackertest.Harness {
 	m := &trackertest.Memory{}
 	return trackertest.Harness{Tracker: m, Repo: "acme/widgets", Put: m.Put, Comments: m.Comments, Unsupported: []trackertest.Operation{
-		trackertest.PutInProgress, trackertest.SetInProgress, trackertest.CreateSubTask,
+		trackertest.PutInProgress, trackertest.SetInProgress, trackertest.CreateSubTask, trackertest.Blockers,
 	}}
 }
 

@@ -172,7 +172,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		} {
 			err := h.Tracker.SetState(t.Context(), tk.Key, change)
 			if h.lacks(t, SetState, err) {
-				return
+				continue
 			}
 			if err != nil {
 				t.Fatalf("SetState %s: %v", change.State, err)
@@ -182,6 +182,9 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 				t.Fatal(err)
 			}
 			states = append(states, got.State)
+		}
+		if slices.Contains(h.Unsupported, SetState) {
+			return
 		}
 
 		// Then it read done, then to do
@@ -233,6 +236,27 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		// Then there are none
 		if len(got) != 0 {
 			t.Errorf("SubTasks = %v, want none", got)
+		}
+	})
+
+	t.Run("BlockersOfATicketWithoutBlockersIsEmptyUnlessTheTrackerCannotReadThem", func(t *testing.T) {
+		// Given #13 without blockers
+		h := newTracker(t)
+		tk := sample(h, 13, factory.ToDo, "factory:g")
+		put(t, h, tk, nil)
+
+		// When reading its blockers
+		got, err := h.Tracker.Blockers(t.Context(), tk.Key)
+		if h.lacks(t, Blockers, err) {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Then there are none
+		if len(got) != 0 {
+			t.Errorf("Blockers = %v, want none", got)
 		}
 	})
 

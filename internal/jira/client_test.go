@@ -274,3 +274,68 @@ func TestClient_FollowsNoRedirectWithTheAccess(t *testing.T) {
 		t.Errorf("the other address got %d requests, want none", got)
 	}
 }
+
+func TestClient_KeepsToA429WhoseBodyIsHeldOpen(t *testing.T) {
+	// Given a Jira that sends the headers of a 429 with Retry-After: 60 and holds its body open
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// When making two calls
+	_, first := client.Myself(ctx)
+	_, second := client.Myself(ctx)
+
+	// Then both answer the 429 before the context's end, and Jira was asked only once
+	for _, err := range []error{first, second} {
+		var status *jira.StatusError
+		if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests {
+			t.Errorf("Myself = %v, want the 429", err)
+		}
+	}
+	if ctx.Err() != nil {
+		t.Error("the calls waited for the 429's body until the context ended")
+	}
+	if got := asked.Load(); got != 1 {
+		t.Errorf("Jira was asked %d times, want 1", got)
+	}
+}
+
+func TestClient_KeepsToARetryAfterTooLargeForADuration(t *testing.T) {
+	tests := []struct{ name, retryAfter string }{
+		{"just above the longest duration", "9223372037"},
+		{"above 64 bits", "99999999999999999999"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a Jira that answers every request 429 with that Retry-After
+			var asked atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				asked.Add(1)
+				w.Header().Set("Retry-After", tt.retryAfter)
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			t.Cleanup(server.Close)
+
+			// When reading the access's account
+			_, err := jira.NewClient(server.URL, fakeAuthorization).Myself(t.Context())
+
+			// Then it answers the 429, and Jira was asked only once
+			var status *jira.StatusError
+			if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests {
+				t.Errorf("Myself = %v, want the 429", err)
+			}
+			if got := asked.Load(); got != 1 {
+				t.Errorf("Jira was asked %d times, want 1", got)
+			}
+		})
+	}
+}

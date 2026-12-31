@@ -9,10 +9,15 @@ function GitHubMark({ size }: { size: number }) {
   );
 }
 
-// Links come from the server; only an issue on github.com, or any https URL for another tracker, is opened.
+// The hosts of this machine, where the server takes a Jira site over http, as URL.hostname writes them.
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+
+// Links come from the server; only a github.com issue, or another tracker's https (on this machine http) URL, is opened.
 function hrefOf(link: WorkItemLink): string | null {
   if (link.tracker === "github") return safeIssueUrl(link.url);
-  return typeof link.url === "string" && link.url.startsWith("https://") ? link.url : null;
+  const url = typeof link.url === "string" ? URL.parse(link.url) : null;
+  if (url === null) return null;
+  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.test(url.hostname)) ? url.href : null;
 }
 
 function labelOf(link: WorkItemLink): string {

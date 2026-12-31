@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -278,16 +279,17 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		// The body is left unread: a slow one would hold back the wait every other call keeps to.
+		return retryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			&StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode}
+	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
-	// The status and Retry-After hold even when the body broke off.
+	// The status holds even when the body broke off.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		refused := &StatusError{
+		return 0, &StatusError{
 			Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: errorMessages(body, c.authorization),
 		}
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return retryAfter(resp.Header.Get("Retry-After"), time.Now()), refused
-		}
-		return 0, refused
 	}
 	if readErr != nil {
 		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: readErr}
@@ -302,10 +304,12 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 }
 
 // retryAfter is the wait a Retry-After header asks for, in seconds or as an HTTP date after now, or defaultRetryWait
-// when it names none; at least minRetryWait.
+// when it names none; at least minRetryWait, and at most the longest time.Duration.
 func retryAfter(header string, now time.Time) time.Duration {
-	if seconds, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && seconds >= 0 {
-		return max(time.Duration(seconds)*time.Second, minRetryWait)
+	// For a number above 64 bits ParseUint answers the largest uint64 with ErrRange.
+	if seconds, err := strconv.ParseUint(strings.TrimSpace(header), 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		const longest = uint64(math.MaxInt64 / time.Second)
+		return max(time.Duration(min(seconds, longest))*time.Second, minRetryWait)
 	}
 	if at, err := http.ParseTime(header); err == nil {
 		return max(at.Sub(now), minRetryWait)
