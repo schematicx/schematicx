@@ -190,6 +190,39 @@ func TestRelay_DoesNotSendACallAgainThatTheEngineReadAndDroppedAndSaysItMayHaveB
 	}
 }
 
+func TestRelay_DoesNotSendACallAgainThatAProxyInFrontOfTheEngineAnswered502(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			// Given a proxy in front of the engine that passes each call on, which the engine carries out, and then
+			// answers the status, as when the engine dies before its answer
+			var carriedOut atomic.Int32
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				carriedOut.Add(1)
+				w.WriteHeader(status)
+			}))
+			defer proxy.Close()
+			relay := startRelay(t, "")
+			local, unregister, err := relay.Register(t.Context(), proxy.URL+"/mcp/tok", 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unregister()
+
+			// When the agent posts a call
+			got, body := postMCP(t, local)
+
+			// Then the call was carried out once, and the agent got a JSON-RPC error that it may have been
+			if n := carriedOut.Load(); n != 1 {
+				t.Errorf("call carried out %d times, want once", n)
+			}
+			if got != http.StatusOK || !strings.Contains(body, "may have been carried out") {
+				t.Errorf("call = %d %q, want 200 with a JSON-RPC error that it may have been carried out", got, body)
+			}
+		})
+	}
+}
+
 func TestRelay_AnswersAtTheTimeLimitWhenTheEngineStaysDownAndNeverDeliversTheCall(t *testing.T) {
 	// Given a turn with a time limit of 300ms registered for an engine address at which nothing listens
 	addr := freeAddress(t)
@@ -221,19 +254,10 @@ func TestRelay_AnswersAtTheTimeLimitWhenTheEngineStaysDownAndNeverDeliversTheCal
 }
 
 func TestRelay_EndsAHeldCallWhenItsTurnEnds(t *testing.T) {
-	// Given a turn without a time limit whose call is held because nothing behind the engine's address answers it
-	answering := make(chan struct{}, 1)
-	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		select {
-		case answering <- struct{}{}:
-		default:
-		}
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer engine.Close()
+	// Given a turn without a time limit whose call is held because nothing listens at the engine's address
 	relay := startRelay(t, "")
 	turn, endTurn := context.WithCancel(t.Context())
-	local, unregister, err := relay.Register(turn, engine.URL+"/mcp/tok", 0)
+	local, unregister, err := relay.Register(turn, "http://"+freeAddress(t)+"/mcp/tok", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +267,6 @@ func TestRelay_EndsAHeldCallWhenItsTurnEnds(t *testing.T) {
 		status, _ := postMCP(t, local)
 		answered <- status
 	}()
-	<-answering
 
 	// When the turn ends
 	endTurn()

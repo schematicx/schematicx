@@ -224,10 +224,11 @@ func (t *holdingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 			return nil, fmt.Errorf("%w: %w", errMaybeDelivered, err)
 		case err != nil:
 		case resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable:
-			// Something in front of the engine answers for it while nothing listens behind it.
+			// Something in front of the engine answers for it, also when the engine carried the call out and died
+			// before its answer.
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 			_ = resp.Body.Close()
-			err = fmt.Errorf("the engine answered %s", resp.Status)
+			return nil, fmt.Errorf("%w: the engine answered %s", errMaybeDelivered, resp.Status)
 		default:
 			return resp, nil
 		}

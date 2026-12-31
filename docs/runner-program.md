@@ -40,10 +40,10 @@ A git request the engine refuses or drops answers 502 at once. An MCP call is he
 its restart, and is never sent twice, so a tool that posts to GitHub never posts twice because of a restart:
 
 - The relay reads the call's body once. While a try fails before any of the call could have reached the engine (the
-  dial fails, or something in front of the engine answers 502 or 503), it waits, from 50 ms growing to 1 s, and tries
-  again.
-- Once the request's headers were written (the trace's `WroteHeaders`), a failure, such as the connection dropping or
-  the time limit passing before an answer, is not tried again. The agent gets a JSON-RPC error for its call's id that
+  dial fails), it waits, from 50 ms growing to 1 s, and tries again.
+- Once the request's headers were written (the trace's `WroteHeaders`), a failure, such as the connection dropping,
+  the time limit passing before an answer, or something in front of the engine answering 502 or 503 (the engine may
+  have carried the call out and died before its answer), is not tried again. The agent gets a JSON-RPC error for its call's id that
   the engine restarted or stopped answering during the call, that it may have been carried out, and to check before
   calling the tool again.
 - A held call is cut at the turn's time limit (504) and when the turn ends (502), so no call hangs while the engine is
