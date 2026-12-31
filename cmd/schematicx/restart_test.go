@@ -38,6 +38,8 @@ type childEngine struct {
 	// JobLease and GatewayWait are the startOptions of the same names.
 	JobLease    time.Duration `json:"jobLease,omitempty"`
 	GatewayWait time.Duration `json:"gatewayWait,omitempty"`
+	// Inherited serves on the listener the process got as fd 3 instead of opening Listen.
+	Inherited bool `json:"inherited,omitempty"`
 }
 
 // runChildEngine serves the childEngine in childEngineEnv until the process gets SIGTERM, as `schematicx engine start`
@@ -60,6 +62,9 @@ func runChildEngine() {
 		logOut = os.Stderr
 	}
 	listen := func(string) (net.Listener, error) {
+		if c.Inherited {
+			return net.FileListener(os.NewFile(3, "inherited listener"))
+		}
 		var lc net.ListenConfig
 		return lc.Listen(context.Background(), "tcp", c.Listen)
 	}
@@ -69,21 +74,52 @@ func runChildEngine() {
 	os.Exit(code)
 }
 
-// startChildEngine runs c in a process of its own and returns its base URL once it has recovered, and a stop of the
-// process with SIGTERM, as an update stops it, that waits for its end and returns its exit code, -1 when it had to be
-// killed.
-func startChildEngine(t *testing.T, c childEngine) (string, func() int) {
+// keptListener is a listener on a port of its own that stays open until the test's end, so that no other server can
+// take its address while child engines start and stop on it.
+func keptListener(t *testing.T) *net.TCPListener {
+	t.Helper()
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	tcp, ok := l.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("listener %T is not TCP", l)
+	}
+	return tcp
+}
+
+// listenerFile is a copy of l's socket for a child process, which the caller closes once the child has started.
+func listenerFile(t *testing.T, l *net.TCPListener) *os.File {
+	t.Helper()
+	f, err := l.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// startChildEngine runs c in a process of its own, serving on l, and returns its base URL once it has recovered, and
+// a stop of the process with SIGTERM, as an update stops it, that waits for its end and returns its exit code, -1 when
+// it had to be killed. l stays open in the test, so the address is never free between one child and the next.
+func startChildEngine(t *testing.T, c childEngine, l *net.TCPListener) (string, func() int) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.Listen, c.Inherited = l.Addr().String(), true
 	value, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
+	file := listenerFile(t, l)
+	defer func() { _ = file.Close() }()
 	cmd := exec.CommandContext(t.Context(), self)
 	cmd.Env = append(os.Environ(), childEngineEnv+"="+string(value))
+	cmd.ExtraFiles = []*os.File{file}
 	stderr := &syncBuffer{}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -193,10 +229,11 @@ while [ ! -e '`+restarted+`' ]; do sleep 0.01; done
 say 3 "After the restart."
 finish_ok; tail -n 1 '`+stream+"'")
 	// The gateway is started first, as it waits for an engine that is not there yet.
-	engine := childEngine{Home: home, Listen: freeAddress(t)}
+	listener := keptListener(t)
+	engine := childEngine{Home: home, Listen: listener.Addr().String()}
 	gw := startGatewayOn(t, gatewayFolder(t, "http://"+engine.Listen, ""), gitHubServer.URL,
 		map[string]string{"acme/widgets": fakeGitHub.origin})
-	base, stopEngine := startChildEngine(t, engine)
+	_, stopEngine := startChildEngine(t, engine, listener)
 	runnerDir := t.TempDir()
 	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), runnerDir)
 	runnerOpts, ok := parseRunnerStart([]string{"--dir", runnerDir, "--gateway", gw, "--name", "laptop"}, io.Discard)
@@ -221,8 +258,7 @@ finish_ok; tail -n 1 '`+stream+"'")
 	if err := os.WriteFile(stopped, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	engine.Listen = strings.TrimPrefix(base, "http://")
-	base, _ = startChildEngine(t, engine)
+	base, _ := startChildEngine(t, engine, listener)
 	cookie := signInCookie(t, base, token)
 	if d := getDetail(t, base, cookie); d.Status != "running" {
 		t.Fatalf("M-1 after the restart = %+v, want running", d)
