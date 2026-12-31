@@ -244,17 +244,19 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
   only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
   is.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
-  comment was never kept, as after a stop between the two, gets it at the next poll round. Every PR stored for a work
-  item counts, also one another PR replaced. A PR the engine never stored, because GitHub's answer to its creation was
-  lost, and that was merged before the next `open_pr` gets no comment and does not move the ticket.
+  comment was never kept, as after a stop between the two, has it kept at the next poll round, to be sent like any other
+  write. Every PR stored for a work item counts, also one another PR replaced. A PR the engine never stored, because
+  GitHub's answer to its creation was lost, and that was merged before the next `open_pr` gets no comment and does not
+  move the ticket.
 
 The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
 
 The admission, `open_pr` or merge that makes a write only keeps it in the store and goes on, without waiting for Jira. A
-loop of its own, beside the polls and as often as they are, sends the pending writes, so a write reaches Jira up to a
-poll interval after it was made. A write Jira did not take, such as one failing on a network error or for want of a
-permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round. After the
-fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
+loop of its own, beside the polls, looks for pending writes every poll interval and sends those that are due one after
+another. A write made during such a round waits for the next one, which starts only when the round is over, so a slow
+round can delay it beyond the poll interval. A write Jira did not take, such as one failing on a network error or for
+want of a permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round.
+After the fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
 
 Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
 for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
