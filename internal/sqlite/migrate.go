@@ -84,9 +84,6 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS, mayMigrate func() (rel
 	if err != nil {
 		return 0, err
 	}
-	if _, err := db.ExecContext(ctx, createSchemaMigrations); err != nil {
-		return 0, fmt.Errorf("create schema_migrations: %w", err)
-	}
 	var known int64
 	if len(ms) > 0 {
 		known = ms[len(ms)-1].version
@@ -98,13 +95,20 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS, mayMigrate func() (rel
 	if latest < known && mayMigrate != nil {
 		release, err := mayMigrate()
 		if err != nil {
-			return 0, fmt.Errorf("database is at migration %d of %d: %w", latest, known, err)
+			// Another process may have finished migrating since the first read, leaving nothing to do.
+			if again, readErr := readLatestMigration(ctx, db, known); readErr != nil || again < known {
+				return 0, errors.Join(fmt.Errorf("database is at migration %d of %d: %w", latest, known, err), readErr)
+			}
+			return 0, nil
 		}
 		defer release()
 		// Another process may have migrated between the first read and mayMigrate.
 		if latest, err = readLatestMigration(ctx, db, known); err != nil {
 			return 0, err
 		}
+	}
+	if _, err := db.ExecContext(ctx, createSchemaMigrations); err != nil {
+		return 0, fmt.Errorf("create schema_migrations: %w", err)
 	}
 	applied := 0
 	for _, m := range ms {
@@ -119,7 +123,16 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS, mayMigrate func() (rel
 	return applied, nil
 }
 
+// readLatestMigration reads the highest recorded migration, 0 when schema_migrations does not exist yet.
 func readLatestMigration(ctx context.Context, db *sql.DB, known int64) (int64, error) {
+	var tables int
+	if err := db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").Scan(&tables); err != nil {
+		return 0, fmt.Errorf("look for schema_migrations: %w", err)
+	}
+	if tables == 0 {
+		return 0, nil
+	}
 	latest, err := New(db).LatestMigration(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("read latest migration: %w", err)

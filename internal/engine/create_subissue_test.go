@@ -264,7 +264,7 @@ func TestCreateSubissue_FilesNothingWhenTheIssueCreatedEarlierWasClosedBeforeThe
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("POSTs (-want +got):\n%s", diff)
 	}
-	wantText := "#20 Add the label, created earlier for this task, was closed by a person; it is not filed again."
+	wantText := "#20 Add the label, created earlier for this task, is closed; it is not filed again."
 	if answers[1].IsError || answers[1].Content[0].Text != wantText {
 		t.Errorf("second answer = %+v, want %q", answers[1], wantText)
 	}

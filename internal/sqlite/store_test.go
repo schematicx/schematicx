@@ -466,3 +466,69 @@ func TestOpenUnlessMigrating_ReleasesWhatTheCallbackTookOnlyOnceEveryMigrationIs
 		t.Errorf("migrations committed at release (-want +got):\n%s", diff)
 	}
 }
+
+func TestOpenUnlessMigrating_CreatesNoTableWhenTheCallbackRefusesOnANewDatabase(t *testing.T) {
+	// Given a path with no database yet
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+
+	// When opening it with a callback that refuses
+	_, err := OpenUnlessMigrating(t.Context(), path, func() (func(), error) { return nil, errors.New("refused") })
+
+	// Then it fails and the database holds no table
+	if err == nil {
+		t.Fatal("open unless migrating succeeded, want the refusal")
+	}
+	if schema := schemaWithoutVersions(t, path); len(schema) != 0 {
+		t.Errorf("schema = %q, want none", schema)
+	}
+}
+
+func TestOpenUnlessMigrating_OpensWhenAnotherProcessFinishedMigratingBeforeTheRefusal(t *testing.T) {
+	// Given a database migrated with every embedded migration but the last
+	path := migratedToAllButTheLast(t)
+
+	// When opening it with a callback that lets another open apply the last migration and then refuses
+	refuseAfterMigrating := func() (func(), error) {
+		other, err := Open(t.Context(), path)
+		if err != nil {
+			t.Fatalf("other open: %v", err)
+		}
+		if err := other.Close(); err != nil {
+			t.Fatalf("close other: %v", err)
+		}
+		return nil, errors.New("refused")
+	}
+	s, err := OpenUnlessMigrating(t.Context(), path, refuseAfterMigrating)
+	// Then it opens, as nothing is left to migrate
+	if err != nil {
+		t.Fatalf("open unless migrating: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+}
+
+// schemaWithoutVersions reads, through a fresh pool, the SQL of every schema object, for a database that may hold none.
+func schemaWithoutVersions(t *testing.T, path string) []string {
+	t.Helper()
+	db, err := openPool(t.Context(), path, true)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(t.Context(), "SELECT type || ' ' || name FROM sqlite_master ORDER BY type, name")
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var schema []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatalf("scan schema: %v", err)
+		}
+		schema = append(schema, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("schema rows: %v", err)
+	}
+	return schema
+}

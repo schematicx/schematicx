@@ -121,8 +121,8 @@ func (s ToolSet) unlinkedSubissue(ctx context.Context, title string) (int, error
 }
 
 // linkSubissue makes issue number, created earlier for the task titled title, a sub-issue of the work item's issue
-// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue. An issue a
-// person closed since is neither linked nor replaced: its entry stays unlinked, so filing the task again says so again.
+// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue. An issue
+// closed since is neither linked nor replaced: its entry stays unlinked, so filing the task again says so again.
 func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number int, title string, blockers []string,
 ) (ToolResult, error) {
 	parent := s.run.TicketKey
@@ -136,7 +136,7 @@ func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number
 		return refused(fmt.Sprintf("Created sub-issue #%d: %s, but %s", number, title, blockerProblemOf(blockerErr))), nil
 	}
 	if errors.Is(err, ticket.ErrTicketClosed) {
-		return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, was closed by a person; "+
+		return ToolResult{Text: fmt.Sprintf("#%d %s, created earlier for this task, is closed; "+
 			"it is not filed again.", number, title)}, nil
 	}
 	if err != nil {
