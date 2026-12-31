@@ -160,6 +160,38 @@ func (s *Store) SetIssueText(ctx context.Context, letter string, number int, tex
 	return nil
 }
 
+// SetWorkItemRepo stores repo as the work item letter-number's repo and adds history, when not nil, to its history in
+// the same change, and reports whether it did: once its branch is made or a pull request is stored, the repo stays. An
+// unknown work item answers ErrNotFound.
+func (s *Store) SetWorkItemRepo(ctx context.Context, letter string, number int, repo string,
+	history *factory.HistoryEntry,
+) (bool, error) {
+	ref := factory.Ref(letter, number)
+	letter = factory.NormalLetter(letter)
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("set repo of %s: %w", ref, err)
+	}
+	q := New(tx)
+	n, err := q.SetWorkItemRepo(ctx, SetWorkItemRepoParams{Repo: repo, Letter: letter, Number: int64(number)})
+	if err == nil && n == 0 {
+		_, err = q.WorkItemIDByRef(ctx, WorkItemIDByRefParams{Letter: letter, Number: int64(number)})
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrNotFound
+		}
+	}
+	if err == nil && n > 0 {
+		err = addHistory(ctx, q, letter, number, history)
+	}
+	if err != nil {
+		return false, errors.Join(fmt.Errorf("set repo of %s: %w", ref, err), tx.Rollback())
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("set repo of %s: commit: %w", ref, err)
+	}
+	return n > 0, nil
+}
+
 func updateIssueText(ctx context.Context, q *Queries, letter string, number int, title, body string) error {
 	err := q.SetWorkItemIssueText(ctx, SetWorkItemIssueTextParams{
 		Title: title, Body: body, Letter: letter, Number: int64(number),

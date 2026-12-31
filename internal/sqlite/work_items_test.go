@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -647,5 +648,93 @@ func TestEndWorkItem_MarksItsTicketDone(t *testing.T) {
 	}
 	if w.Ticket == nil || w.Ticket.State != factory.Done {
 		t.Errorf("ticket = %+v, want one that is done", w.Ticket)
+	}
+}
+
+func TestSetWorkItemRepo_SetsTheRepoOnlyBeforeABranchOrPullRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, s *Store, runID int64)
+		wantSet bool
+		want    string
+	}{
+		{name: "neither", prepare: func(*testing.T, *Store, int64) {}, wantSet: true, want: "acme/other"},
+		{name: "branch made", prepare: func(t *testing.T, s *Store, runID int64) {
+			if err := s.MarkBranchMade(t.Context(), runID); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "acme/widgets"},
+		{name: "pull request", prepare: func(t *testing.T, s *Store, runID int64) {
+			if err := s.SetPullRequest(t.Context(), runID, 12, "https://github.com/acme/widgets/pull/12"); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "acme/widgets"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given G-1 on acme/widgets with a run, and the case's branch or pull request
+			s := openMigrated(t)
+			if _, err := s.InsertWorkItem(t.Context(), newWorkItem("g", "acme/widgets", 1, admitted)); err != nil {
+				t.Fatal(err)
+			}
+			tt.prepare(t, s, startRun(t, s, 1))
+
+			// When setting its repo to acme/other
+			set, err := s.SetWorkItemRepo(t.Context(), "g", 1, "acme/other", nil)
+			if err != nil {
+				t.Fatalf("SetWorkItemRepo: %v", err)
+			}
+
+			// Then it is set only when there is neither, and the stored repo says so
+			if set != tt.wantSet {
+				t.Errorf("set = %v, want %v", set, tt.wantSet)
+			}
+			w, err := s.WorkItem(t.Context(), "g", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w.Repo != tt.want {
+				t.Errorf("repo = %q, want %q", w.Repo, tt.want)
+			}
+		})
+	}
+}
+
+func TestSetWorkItemRepo_AddsTheHistoryEntryWithTheRepo(t *testing.T) {
+	// Given G-1 with no repo
+	s := openMigrated(t)
+	w := newWorkItem("g", "", 1, admitted)
+	w.Ticket = nil
+	if _, err := s.InsertWorkItem(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+
+	// When setting its repo with a history entry
+	h := factory.HistoryEntry{At: admitted, Connection: "plan", Action: factory.ActionSetRepo, Reason: "acme/widgets"}
+	if _, err := s.SetWorkItemRepo(t.Context(), "g", 1, "acme/widgets", &h); err != nil {
+		t.Fatalf("SetWorkItemRepo: %v", err)
+	}
+
+	// Then the work item's history holds the entry
+	history, err := s.WorkItemHistory(t.Context(), "g", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Detail = []byte("{}")
+	if diff := cmp.Diff([]factory.HistoryEntry{h}, history); diff != "" {
+		t.Errorf("history (-want +got):\n%s", diff)
+	}
+}
+
+func TestSetWorkItemRepo_AnswersNotFoundForAnUnknownWorkItem(t *testing.T) {
+	// Given a freshly migrated database
+	s := openMigrated(t)
+
+	// When setting the repo of G-1, which does not exist
+	_, err := s.SetWorkItemRepo(t.Context(), "g", 1, "acme/widgets", nil)
+
+	// Then it answers ErrNotFound
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
