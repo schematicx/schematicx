@@ -148,5 +148,6 @@ Once Local's context has ended, a turn's reports together, then its end, and eac
 each take `ShutdownReportLimit` (5 s by default), so one the engine never answers does not hold up the shutdown.
 
 A turn's end has `TimedOut` set when the runner ended the program at the turn's `TimeLimit`, counted from when it
-took the job. The engine still reads a time-limit stop from its own deadline, which started before it gave the job
-and so is never later.
+took the job. The engine gives each turn's job, when taken and taken again, the time left until the run's deadline and
+an extension's wait (10 s by default), and no more than the station's limit, so the runner stops a turn soon after the
+run's deadline also while the engine is away. The engine still reads a time-limit stop from its own deadline.
