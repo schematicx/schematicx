@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -869,10 +872,7 @@ func TestRunOnce_LeavesATurnOfASeparateRunnerGoingWhenTheEngineShutsDownForTheRe
 	if err := <-ran; err == nil || err.Error() != context.Canceled.Error() {
 		t.Fatalf("RunOnce = %v, want only %v", err, context.Canceled)
 	}
-	_, extended, stop, err := f.engine.ExtendJob(t.Context(), remoteHolder, jobID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, _, _, extendErr := f.engine.ExtendJob(t.Context(), remoteHolder, jobID)
 	stillRunning := detail(t, f.store).Run.Status
 	eng := engineAfterRestart(t, f)
 	announce(t, eng, remoteHolder)
@@ -883,14 +883,151 @@ func TestRunOnce_LeavesATurnOfASeparateRunnerGoingWhenTheEngineShutsDownForTheRe
 	finishTurn(t, eng, jobID, req)
 	wait()
 
-	// Then the shut-down engine told remoteHolder no stop, the run stayed running, and the restarted engine ended it done
-	if extended && stop != nil {
-		t.Errorf("stop after the shutdown = %+v, want none", stop)
+	// Then the shut-down engine answered remoteHolder's extension as detached, which the runner sends again, the run
+	// stayed running, and the restarted engine ended it done
+	if !errors.Is(extendErr, factory.ErrJobDetached) {
+		t.Errorf("extension after the shutdown = %v, want %v", extendErr, factory.ErrJobDetached)
 	}
 	if stillRunning != factory.RunRunning {
 		t.Errorf("run after the shutdown = %s, want running", stillRunning)
 	}
 	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
 		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestRunOnce_AnswersTheLastReportOfATurnLeftToItsRunnerAsDetachedForTheRestartedEngineToStore(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose turn remoteHolder took and whose agent called finish, and an engine that shut down
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, remoteHolder)
+	ctx, shutDown := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, req := takeTurn(t, f.engine)
+	token := req.MCPURL[strings.LastIndex(req.MCPURL, "/")+1:]
+	if result := callTool(t, f.engine, token, "finish", fakeclaude.OKFinishArgs); result.IsError {
+		t.Fatalf("finish = %+v, want accepted", result)
+	}
+	shutDown()
+	if err := <-ran; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce = %v, want %v", err, context.Canceled)
+	}
+
+	// When remoteHolder sends the turn's last report to the shut-down engine, then again to the restarted one
+	_, _, _, oldErr := f.engine.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn)
+	eng := engineAfterRestart(t, f)
+	announce(t, eng, remoteHolder)
+	if err := eng.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	wait := runInBackground(t, eng)
+	stored, _, _, newErr := eng.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn)
+	wait()
+
+	// Then the shut-down engine answered it as detached, and the restarted engine stored it and ended the run done
+	if !errors.Is(oldErr, factory.ErrJobDetached) {
+		t.Errorf("report to the shut-down engine = %v, want %v", oldErr, factory.ErrJobDetached)
+	}
+	if newErr != nil || !stored {
+		t.Errorf("report to the restarted engine = %t, %v; want stored", stored, newErr)
+	}
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestRunOnce_EndsARunDoneWhoseLastReportWasStoredAsTheEngineShutDown(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1's run whose turn remoteHolder took and whose agent called finish, and a last report stored just as the
+	// engine's shutdown is about to leave the turn to remoteHolder
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	announce(t, f.engine, remoteHolder)
+	ctx, shutDown := context.WithCancel(t.Context())
+	ran := make(chan error, 1)
+	go func() { ran <- f.engine.RunOnce(ctx) }()
+	jobID, req := takeTurn(t, f.engine)
+	token := req.MCPURL[strings.LastIndex(req.MCPURL, "/")+1:]
+	if result := callTool(t, f.engine, token, "finish", fakeclaude.OKFinishArgs); result.IsError {
+		t.Fatalf("finish = %+v, want accepted", result)
+	}
+	f.engine.BeforeDetach(func() {
+		if _, _, _, err := f.engine.ReportJob(t.Context(), remoteHolder, jobID, 1, nil, "", endOfTurn); err != nil {
+			t.Errorf("last report: %v", err)
+		}
+	})
+
+	// When the engine shuts down
+	shutDown()
+	if err := <-ran; !errors.Is(err, context.Canceled) {
+		t.Fatalf("RunOnce = %v, want %v", err, context.Canceled)
+	}
+
+	// Then the shut-down engine ended the run done with that report
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Errorf("run = %+v, want done", d.Run)
+	}
+}
+
+func TestRun_ReturnsOnceARunItWentOnWithAfterTheRestartHasEnded(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		run  func(context.Context, *engine.Engine)
+	}{
+		{name: "Run", run: func(ctx context.Context, eng *engine.Engine) { eng.Run(ctx) }},
+		{name: "RunOnce", run: func(ctx context.Context, eng *engine.Engine) { _ = eng.RunOnce(ctx) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1's run going on after a restart, whose agent called finish and whose turn's end comes as the
+			// engine runs, with the run's end held for up to a second unless the engine's run returns first
+			f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+			left := leaveRunningTurn(t, f, time.Now().Add(time.Hour), true)
+			eng := engineAfterRestart(t, f)
+			eng.RunnerReturnWait = 24 * time.Hour
+			ending := make(chan struct{})
+			ran := make(chan struct{})
+			var once sync.Once
+			var returnedFirst atomic.Bool
+			eng.BeforeCallsWait(func() {
+				once.Do(func() {
+					close(ending)
+					select {
+					case <-ran:
+						returnedFirst.Store(true)
+					case <-time.After(time.Second):
+					}
+				})
+			})
+			announce(t, eng, remoteHolder)
+			ctx, shutDown := context.WithCancel(t.Context())
+			defer shutDown()
+			if err := eng.Recover(ctx); err != nil {
+				t.Fatalf("Recover: %v", err)
+			}
+			callFinish(t, eng, left)
+			go func() {
+				defer close(ran)
+				tt.run(ctx, eng)
+			}()
+			report(t, eng, left, 2, "two", endOfTurn)
+			<-ending
+
+			// When the engine is stopped while the run ends
+			shutDown()
+			<-ran
+
+			// Then the engine's run returned after the run ended, done
+			if returnedFirst.Load() {
+				t.Error("the engine's run returned before the run it went on with had ended")
+			}
+			if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+				t.Errorf("run = %+v, want done", d.Run)
+			}
+		})
 	}
 }

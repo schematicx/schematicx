@@ -361,13 +361,15 @@ func holderOf(body any) string {
 	return ""
 }
 
-// failed answers err, when there is one: 409 with its text for a refusal of the job, else 500.
+// failed answers err, when there is one: 409 with its text for a refusal of the job, 503 for a detached job, else 500.
 func (a *RunnerAPI) failed(w http.ResponseWriter, r *http.Request, err error) bool {
 	switch {
 	case err == nil:
 		return false
 	case errors.Is(err, factory.ErrJobRefused):
 		writeRunnerError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, factory.ErrJobDetached):
+		writeRunnerError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		a.logger.Error("answer a runner call", "method", r.Method, "path", r.URL.Path, "err", err)
 		writeRunnerError(w, http.StatusInternalServerError, err.Error())

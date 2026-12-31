@@ -9,6 +9,10 @@ import (
 // a job that has ended or whose deadline passed.
 var ErrJobRefused = errors.New("job refused")
 
+// ErrJobDetached answers a report on or an extension of a job its engine left to its runner as it shuts down: the
+// runner sends it again to the engine that starts next.
+var ErrJobDetached = errors.New("the engine is shutting down and left the job to its runner")
+
 // JobKind is what a job carries out.
 type JobKind string
 

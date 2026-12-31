@@ -438,6 +438,8 @@ type Engine struct {
 	afterActionAsked func(ref string)
 	// beforeCallsWait, when set, is called in agentEnded once the agent counts as ended, before it waits for its calls.
 	beforeCallsWait func()
+	// beforeDetach, when set, is called in waitForJob as the engine's shutdown is about to detach a job.
+	beforeDetach func()
 
 	mu      sync.Mutex
 	working int
@@ -514,8 +516,8 @@ func (r *Engine) wakeChan() chan struct{} {
 }
 
 // Run sends the due clean-ups and looks for work at once, then on every tick, Wake or end of a run, until ctx is done,
-// logging each failure. It returns once the runs it started, the clean-ups it sent and the measuring of the PRs they
-// ended have stopped.
+// logging each failure. It returns once the runs it started, those Recover went on with, the clean-ups it sent and the
+// measuring of the PRs they ended have stopped.
 func (r *Engine) Run(ctx context.Context) {
 	interval := r.Interval
 	if interval <= 0 {
@@ -526,6 +528,7 @@ func (r *Engine) Run(ctx context.Context) {
 	defer ticker.Stop()
 	defer r.StopMeasures()
 	defer r.cleanups.wait()
+	defer r.reattached.Wait()
 	var runs sync.WaitGroup
 	defer runs.Wait()
 	logFailure := func(err error) {
@@ -587,6 +590,7 @@ func (r *Engine) RunOnce(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			runs.Wait()
+			r.reattached.Wait()
 			r.cleanups.wait()
 			r.measures.Wait()
 			return errors.Join(ctx.Err(), failedErr())
@@ -2409,8 +2413,11 @@ func (r *Engine) awaitTurn(ctx, procCtx context.Context, t turn, job *jobWait, t
 	storeCtx := context.WithoutCancel(ctx)
 	turnCtx, stopTurn := context.WithCancelCause(procCtx)
 	defer stopTurn(nil)
-	defer r.jobs.remove(job.id)
 	got, failure, err := r.waitForJob(ctx, turnCtx, job)
+	// A detached job stays on the board, so its runner's calls until the server stops are answered as detached.
+	if !errors.Is(err, errDetached) {
+		r.jobs.remove(job.id)
+	}
 	if err != nil {
 		return runner.TurnEnd{}, err
 	}

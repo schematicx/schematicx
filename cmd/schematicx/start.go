@@ -753,8 +753,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// runner answers any more by then.
 	defer engine.StopMeasures()
 	// Recover's calls to the gateway go as jobs it takes from this server, so the server serves and the gateway pulls
-	// first, while the app's requests wait for Recover.
-	if err := engine.Recover(ctx); err != nil {
+	// first, while the app's requests wait for Recover. The runs it goes on with end with the engine's own, so a stop
+	// for a refused identity also leaves their turns to their runners and Run's wait for them ends.
+	runCtx, stopRunning := context.WithCancel(ctx)
+	defer stopRunning()
+	if err := engine.Recover(runCtx); err != nil {
 		_ = listener.Close()
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -808,7 +811,6 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		stopPolling()
 		<-polled
 	}()
-	runCtx, stopRunning := context.WithCancel(ctx)
 	ran := make(chan struct{})
 	go func() {
 		defer close(ran)

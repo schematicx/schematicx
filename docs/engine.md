@@ -1198,7 +1198,9 @@ runner `schematicx start` runs in its own process stops with it, so its runs sti
 `schematicx start` fails each of them at once with `RestartReason`, without waiting for a runner that is gone
 (`Engine.ProcessHolder`). A stopped engine, on SIGTERM or Ctrl-C, stops only the turns of `ProcessHolder`: it leaves
 each turn of a separate runner going, with its job, folders and grant, as a killed or crashed engine does, so an update
-is a stop and a start.
+is a stop and a start. Until its server stops, it answers that runner's reports and extensions of the job 503, which the
+runner sends again to the restarted engine; a last report it stored before that still ends the run, and it waits for
+the runs it went on with after its own start to end or be left to their runners in turn.
 
 The restart fails every other run it finds running, one whose job no runner took or whose job had ended, with
 `RestartReason`, `stopped by a restart`, so each of those turns ends unfinished and has to be retried. `schematicx
