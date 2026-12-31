@@ -72,13 +72,18 @@ const (
 	ToolFailed = "failed"
 )
 
-// ToolCall is one tool call in the shape of ToolCallWire in web/src/types.ts: the tool, what it was called on and the
-// first line of its result.
+// ToolCall is one tool call: in the shape of ToolCallWire in web/src/types.ts the tool, what it was called on and the
+// first line of its result, and, kept for reading a run but not sent to the page, its full Input and the text of its
+// answer, Output, each up to a bound with how many bytes past it were cut.
 type ToolCall struct {
-	Name   string `json:"name"`
-	Arg    string `json:"arg"`
-	Detail string `json:"detail"`
-	State  string `json:"state"`
+	Name      string `json:"name"`
+	Arg       string `json:"arg"`
+	Detail    string `json:"detail"`
+	State     string `json:"state"`
+	Input     string `json:"input,omitempty"`
+	InputCut  int    `json:"input_cut,omitempty"`
+	Output    string `json:"output,omitempty"`
+	OutputCut int    `json:"output_cut,omitempty"`
 }
 
 // QuestionData is a question entry's data: what the agent asked the person and when.

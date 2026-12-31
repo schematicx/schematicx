@@ -122,9 +122,9 @@ func (t Turn) Run(ctx context.Context, onLine func(outputs []Output, session str
 	}, nil
 }
 
-// read feeds stdout's lines to the provider's parser and hands each line's outputs to onLine, and returns the parser.
-// Its error is only onLine's; a line it cannot read is logged and skipped. stdout closed under it ends the stream as
-// EOF does.
+// read feeds stdout's lines to the provider's parser and hands each line's outputs to onLine, then the tool calls left
+// without an answer, and returns the parser. Its error is only onLine's; a line it cannot read is logged and skipped.
+// stdout closed under it ends the stream as EOF does.
 func (t Turn) read(stdout io.Reader, onLine func(outputs []Output, session string) error) (Parser, error) {
 	var parser Parser = NewStreamParser(t.Log)
 	if t.Provider == ProviderCodex {
@@ -146,6 +146,12 @@ func (t Turn) read(stdout io.Reader, onLine func(outputs []Output, session strin
 				t.Log.Warn("read claude output", "err", readErr)
 				// Drain the rest so claude is not blocked writing to a full pipe.
 				_, _ = io.Copy(io.Discard, stdout)
+			}
+			// A killed program's last calls never get their answers; they are the steps that tell why it ended.
+			if unanswered := parser.Unanswered(t.Now()); len(unanswered) > 0 {
+				if err := onLine(unanswered, parser.SessionID()); err != nil {
+					return nil, err
+				}
 			}
 			return parser, nil
 		}

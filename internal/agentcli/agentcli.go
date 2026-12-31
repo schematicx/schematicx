@@ -5,6 +5,7 @@ package agentcli
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -50,13 +51,41 @@ type Output struct {
 	At    time.Time
 }
 
-// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state.
+// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state, and in full
+// its Input and the text of its answer, Output, each kept to MaxToolText bytes with how many bytes past it were cut.
 type ToolCall struct {
-	Name   string
-	Arg    string
-	Detail string
-	State  string
+	Name      string
+	Arg       string
+	Detail    string
+	State     string
+	Input     string
+	InputCut  int
+	Output    string
+	OutputCut int
 }
+
+// MaxToolText is how many bytes of a tool call's input or answer are kept, so that a report holding a group of calls
+// stays well under the runner's body limit.
+const MaxToolText = 1 << 20
+
+// NoAnswer is the detail of a tool call that was still waiting for its answer when the program's output ended.
+const NoAnswer = "no answer: the program ended first"
+
+// bounded is s kept to MaxToolText bytes, ending on a whole character, and how many bytes were cut.
+func bounded(s string) (string, int) {
+	if len(s) <= MaxToolText {
+		return s, 0
+	}
+	end := MaxToolText
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end], len(s) - end
+}
+
+func (c *ToolCall) setInput(s string) { c.Input, c.InputCut = bounded(s) }
+
+func (c *ToolCall) setOutput(s string) { c.Output, c.OutputCut = bounded(s) }
 
 // Parser reads an agent program's output stream, one line at a time, into outputs and the turn's result.
 type Parser interface {
@@ -70,4 +99,7 @@ type Parser interface {
 	SessionID() string
 	// LastMessage is the agent's last text, "" when there was none.
 	LastMessage() string
+	// Unanswered is, at the end of the stream, the tool calls still waiting for their answers, as Tools outputs read
+	// at at whose waiting calls have failed with NoAnswer. It gives them once.
+	Unanswered(at time.Time) []Output
 }

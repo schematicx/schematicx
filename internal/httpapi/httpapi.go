@@ -778,11 +778,19 @@ func (a *api) replyToAgent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// entryWire is e in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind.
+// entryWire is e in the shape of RunEntryWire in web/src/types.ts: its data's fields with its kind, a tools entry's
+// calls without their full input and answer, which only read_run shows.
 func entryWire(e factory.Entry) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(e.Data, &fields); err != nil {
 		return nil, fmt.Errorf("entry %d data: %w", e.Seq, err)
+	}
+	if e.Kind == factory.KindTools {
+		tools, err := shownTools(e.Data)
+		if err != nil {
+			return nil, fmt.Errorf("entry %d tools: %w", e.Seq, err)
+		}
+		fields["tools"] = tools
 	}
 	kind, err := json.Marshal(e.Kind)
 	if err != nil {
@@ -794,6 +802,19 @@ func entryWire(e factory.Entry) (json.RawMessage, error) {
 		return nil, fmt.Errorf("entry %d: %w", e.Seq, err)
 	}
 	return wire, nil
+}
+
+// shownTools is the tools of a tools entry's data with only the fields the page shows.
+func shownTools(data json.RawMessage) (json.RawMessage, error) {
+	var d factory.ToolsData
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, err
+	}
+	shown := make([]factory.ToolCall, 0, len(d.Tools))
+	for _, c := range d.Tools {
+		shown = append(shown, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+	}
+	return json.Marshal(shown)
 }
 
 // parseRef splits a reference such as G-12 into its letter and number.

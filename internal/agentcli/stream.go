@@ -10,8 +10,8 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// maxToolText is how many characters of a tool call's arg or detail are kept.
-const maxToolText = 200
+// maxShownText is how many characters of a tool call's arg or detail are kept.
+const maxShownText = 200
 
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
@@ -147,7 +147,9 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
 				name = endpointToolName(tool)
 			}
-			g.calls = append(g.calls, pendingCall{id: c.ID, call: ToolCall{Name: name, Arg: toolArg(c.Input)}})
+			call := ToolCall{Name: name, Arg: toolArg(c.Input)}
+			call.setInput(string(c.Input))
+			g.calls = append(g.calls, pendingCall{id: c.ID, call: call})
 		}
 	}
 	return outputs
@@ -182,14 +184,34 @@ func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
 			waiting = append(waiting, g)
 			continue
 		}
-		tools := make([]ToolCall, 0, len(g.calls))
-		for _, c := range g.calls {
-			tools = append(tools, c.call)
-		}
-		outputs = append(outputs, Output{Kind: Tools, Tools: tools, At: at})
+		outputs = append(outputs, g.output(at))
 	}
 	p.pending = waiting
 	return outputs
+}
+
+// Unanswered is a Tools output of each group still waiting, its calls without a result failed with NoAnswer.
+func (p *StreamParser) Unanswered(at time.Time) []Output {
+	var outputs []Output
+	for _, g := range p.pending {
+		for i := range g.calls {
+			if c := &g.calls[i]; !c.done {
+				c.done = true
+				c.call.State, c.call.Detail = ToolFailed, NoAnswer
+			}
+		}
+		outputs = append(outputs, g.output(at))
+	}
+	p.pending = nil
+	return outputs
+}
+
+func (g *toolGroup) output(at time.Time) Output {
+	tools := make([]ToolCall, 0, len(g.calls))
+	for _, c := range g.calls {
+		tools = append(tools, c.call)
+	}
+	return Output{Kind: Tools, Tools: tools, At: at}
 }
 
 func (p *StreamParser) resolve(result contentBlock) {
@@ -200,7 +222,9 @@ func (p *StreamParser) resolve(result contentBlock) {
 				continue
 			}
 			c.done = true
-			c.call.Detail = cut(firstNonEmptyLine(resultText(result.Content)))
+			text := resultText(result.Content)
+			c.call.Detail = cut(firstNonEmptyLine(text))
+			c.call.setOutput(text)
 			c.call.State = ToolOK
 			if result.IsError {
 				c.call.State = ToolFailed
@@ -265,11 +289,11 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-// cut keeps s to maxToolText characters, ending in … when it was longer.
+// cut keeps s to maxShownText characters, ending in … when it was longer.
 func cut(s string) string {
 	runes := []rune(s)
-	if len(runes) <= maxToolText {
+	if len(runes) <= maxShownText {
 		return s
 	}
-	return string(runes[:maxToolText-1]) + "…"
+	return string(runes[:maxShownText-1]) + "…"
 }

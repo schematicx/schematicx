@@ -51,12 +51,17 @@ func asJSONValue(t *testing.T, v any) any {
 	return out
 }
 
-// feedParser feeds lines to p one at a time and converts what it gives into run entries.
+// feedParser feeds lines to p one at a time and converts what it gives into run entries, each tool call with only the
+// fields the page shows.
 func feedParser(t *testing.T, p runner.Parser, lines []string) []parsedEntry {
 	t.Helper()
 	var got []parsedEntry
 	for _, line := range lines {
 		for _, o := range p.Feed([]byte(line), now) {
+			for i := range o.Tools {
+				c := o.Tools[i]
+				o.Tools[i] = runner.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State}
+			}
 			e, err := engine.OutputEntry(o)
 			if err != nil {
 				t.Fatalf("OutputEntry(%+v): %v", o, err)

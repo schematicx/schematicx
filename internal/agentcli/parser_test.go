@@ -3,6 +3,8 @@ package agentcli_test
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -255,8 +257,12 @@ func TestCodexParser_ShowsAnMCPServersToolAsServerSlashTool(t *testing.T) {
 	lines := []string{
 		`{"type":"item.started","item":{"id":"i1","type":"mcp_tool_call","server":"schematicx",` +
 			`"tool":"aws__describe_services","arguments":{},"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"aws__describe_services","arguments":{},"result":{"content":[]},"status":"completed"}}`,
 		`{"type":"item.started","item":{"id":"i2","type":"mcp_tool_call","server":"schematicx",` +
 			`"tool":"read_pr","arguments":{"number":12},"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"i2","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"read_pr","arguments":{"number":12},"result":{"content":[]},"status":"completed"}}`,
 	}
 
 	// When feeding it to a codex parser
@@ -265,5 +271,189 @@ func TestCodexParser_ShowsAnMCPServersToolAsServerSlashTool(t *testing.T) {
 	// Then the server's tool shows as aws/describe_services and the factory's own as read_pr
 	if diff := cmp.Diff([]string{"aws/describe_services", "read_pr"}, names); diff != "" {
 		t.Errorf("tool names (-want +got):\n%s", diff)
+	}
+}
+
+func toolCalls(outputs []agentcli.Output) []agentcli.ToolCall {
+	var calls []agentcli.ToolCall
+	for _, out := range outputs {
+		calls = append(calls, out.Tools...)
+	}
+	return calls
+}
+
+func feedCalls(p agentcli.Parser, lines []string) []agentcli.ToolCall {
+	var calls []agentcli.ToolCall
+	for _, line := range lines {
+		calls = append(calls, toolCalls(p.Feed([]byte(line), now))...)
+	}
+	return calls
+}
+
+func TestStreamParser_GivesACallWhoseStreamEndedBeforeItsResultAtTheEndWithItsFullInputAsFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude stream whose last line is a Bash call with a long command, which never got its result
+	command := "go test ./... " + strings.Repeat("-run X ", 60)
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash",` +
+			`"input":{"command":"` + command + `"}}]}}`,
+	}
+	p := feedAll(lines)
+
+	// When the stream ends
+	calls := toolCalls(p.Unanswered(now))
+
+	// Then the call comes out failed with no answer and its full input
+	want := []agentcli.ToolCall{{
+		Name: "Bash", Arg: string([]rune(command)[:199]) + "…", Detail: agentcli.NoAnswer, State: agentcli.ToolFailed,
+		Input: `{"command":"` + command + `"}`,
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("unanswered calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodexParser_GivesACommandWhoseStreamEndedBeforeItCompletedAtTheEndWithItsFullInputAsFailed(t *testing.T) {
+	t.Parallel()
+
+	// Given a codex stream whose last line starts a command, which never completed
+	command := "bash -lc 'go test ./... " + strings.Repeat("-run X ", 60) + "'"
+	lines := []string{
+		`{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"` + command + `",` +
+			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+	}
+	p := feedCodex(lines)
+
+	// When the stream ends
+	calls := toolCalls(p.Unanswered(now))
+
+	// Then the command comes out failed with no answer and its full input
+	want := []agentcli.ToolCall{{
+		Name: "Bash", Arg: string([]rune(command)[:199]) + "…", Detail: agentcli.NoAnswer, State: agentcli.ToolFailed,
+		Input: command,
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("unanswered calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestStreamParser_KeepsAToolResultInFullWhileItsDetailIsItsFirstLine(t *testing.T) {
+	t.Parallel()
+
+	// Given a Read call whose result is 30 lines of 20 characters
+	var result strings.Builder
+	for i := range 30 {
+		fmt.Fprintf(&result, "line %02d of the file\n", i)
+	}
+	encoded, err := json.Marshal(result.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read",` +
+			`"input":{"file_path":"a.go"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":` +
+			string(encoded) + `}]}}`,
+	}
+
+	// When feeding the lines to a parser
+	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the call keeps the whole result and its input, with the arg and detail as the page shows them
+	want := []agentcli.ToolCall{{
+		Name: "Read", Arg: "a.go", Detail: "line 00 of the file", State: agentcli.ToolOK,
+		Input: `{"file_path":"a.go"}`, Output: result.String(),
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodexParser_KeepsACompletedCommandsOutputInFullWithItsExitCode(t *testing.T) {
+	t.Parallel()
+
+	// Given a command that completed with 30 lines of 20 characters and exit code 1
+	var output strings.Builder
+	for i := range 30 {
+		fmt.Fprintf(&output, "line %02d of the test\n", i)
+	}
+	encoded, err := json.Marshal(output.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'go test'",` +
+			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"bash -lc 'go test'",` +
+			`"aggregated_output":` + string(encoded) + `,"exit_code":1,"status":"failed"}}`,
+	}
+
+	// When feeding the lines to a codex parser
+	calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the call keeps the whole output and the exit code, failed, with the arg and no detail as before
+	want := []agentcli.ToolCall{{
+		Name: "Bash", Arg: "bash -lc 'go test'", State: agentcli.ToolFailed, Input: "bash -lc 'go test'",
+		Output: output.String() + "exit code 1",
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestCodexParser_KeepsAnMCPCallsResultAndAFailedOnesError(t *testing.T) {
+	t.Parallel()
+
+	// Given a read_pr call that completed with its result and a read_issue call that failed with an error
+	lines := []string{
+		`{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"schematicx","tool":"read_pr",` +
+			`"arguments":{"number":12},"result":null,"error":null,"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"schematicx","tool":"read_pr",` +
+			`"arguments":{"number":12},"result":{"content":[{"type":"text","text":"PR #12\nOpen"}]},"error":null,` +
+			`"status":"completed"}}`,
+		`{"type":"item.started","item":{"id":"item_2","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"read_issue","arguments":{"number":3},"result":null,"error":null,"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"item_2","type":"mcp_tool_call","server":"schematicx",` +
+			`"tool":"read_issue","arguments":{"number":3},"result":null,"error":{"message":"no issue 3"},` +
+			`"status":"failed"}}`,
+	}
+
+	// When feeding the lines to a codex parser
+	calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the first keeps its result and the second is failed with its error
+	want := []agentcli.ToolCall{
+		{Name: "read_pr", Arg: `{"number":12}`, State: agentcli.ToolOK, Input: `{"number":12}`, Output: "PR #12\nOpen"},
+		{Name: "read_issue", Arg: `{"number":3}`, State: agentcli.ToolFailed, Input: `{"number":3}`, Output: "no issue 3"},
+	}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
+	}
+}
+
+func TestStreamParser_KeepsAToolResultOverTheBoundUpToItWithHowMuchWasCut(t *testing.T) {
+	t.Parallel()
+
+	// Given a tool result of the bound plus 1000 bytes, ending in a two-byte character across the bound
+	text := strings.Repeat("a", agentcli.MaxToolText-1) + "é" + strings.Repeat("b", 999)
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read",` +
+			`"input":{"file_path":"a.go"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"` + text + `"}]}}`,
+	}
+
+	// When feeding the lines to a parser
+	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the output is kept up to the last whole character within the bound, with the bytes past it counted as cut
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
+	}
+	if got, want := calls[0].Output, text[:agentcli.MaxToolText-1]; got != want {
+		t.Errorf("output is %d bytes, want the first %d", len(got), len(want))
+	}
+	if got, want := calls[0].OutputCut, 1001; got != want {
+		t.Errorf("OutputCut = %d, want %d", got, want)
 	}
 }
