@@ -70,9 +70,9 @@ Besides its reads, the gateway offers the engine fixed actions on an issue, whic
 - `POST /gateway/v1/jira/issues/{key}/comments` with `{"body":{…}}`, a document in Jira's format of at most 256 KiB,
   comments on the issue and answers the comment's id.
 
-The engine moves a ticket to a status of category In Progress when its work starts and Done once its work item has ended
-and its pull request is merged, never back, and only by a move that asks for no field, and comments each PR's link on it
-once. The access's account needs Jira's Browse projects, Transition issues and Add comments permissions in the project.
+The engine moves a ticket to a status of category In Progress when its work starts and Done once its pull request is
+merged, never back, and only by a move that asks for no field, and comments each PR's link on it once. The access's
+account needs Jira's Browse projects, Transition issues and Add comments permissions in the project.
 
 - `site` (required) is the site's `https` address, as in the engine's `config.yaml`.
 - `token_env` names the variable holding the access; `JIRA_AUTHORIZATION` when left out. It may not start with

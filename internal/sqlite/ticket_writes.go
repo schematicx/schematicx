@@ -125,9 +125,13 @@ func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status fact
 }
 
 // PullRequestsMissingTicketWrites returns the PRs of work items from tracker's tickets that lack a write to the ticket:
-// the comment with the PR's link, or, once the work item has ended, the move to done, oldest work item first.
-func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketPullRequest, error) {
-	rows, err := New(s.reader).PullRequestsMissingTicketWrites(ctx, tracker)
+// the comment with the PR's link, or, when the PR's next read is due at now, the move to done, oldest work item first.
+func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) (
+	[]factory.TicketPullRequest, error,
+) {
+	rows, err := New(s.reader).PullRequestsMissingTicketWrites(ctx, PullRequestsMissingTicketWritesParams{
+		Now: now.UTC().Format(time.RFC3339), Tracker: tracker,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list the pull requests missing from %s tickets: %w", tracker, err)
 	}
@@ -141,14 +145,14 @@ func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker str
 	return prs, nil
 }
 
-// SetPullRequestClosed keeps that PR pr of the work item letter-number is closed without a merge, so
-// PullRequestsMissingTicketWrites no longer answers it as needing done; SetPullRequest undoes it.
-func (s *Store) SetPullRequestClosed(ctx context.Context, letter string, number, pr int) error {
-	_, err := New(s.writer).SetPullRequestClosed(ctx, SetPullRequestClosedParams{
-		Letter: letter, Number: int64(number), PrNumber: sql.NullInt64{Int64: int64(pr), Valid: true},
+// SetPullRequestNextRead keeps that PR pr of the work item letter-number is read again at next, so that
+// PullRequestsMissingTicketWrites does not answer it as needing done before; SetPullRequest makes it due at once.
+func (s *Store) SetPullRequestNextRead(ctx context.Context, letter string, number, pr int, next time.Time) error {
+	_, err := New(s.writer).SetPullRequestNextRead(ctx, SetPullRequestNextReadParams{
+		NextRead: next.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number), PrNumber: sql.NullInt64{Int64: int64(pr), Valid: true},
 	})
 	if err != nil {
-		return fmt.Errorf("keep PR #%d of %s closed: %w", pr, factory.Ref(letter, number), err)
+		return fmt.Errorf("keep the next read of PR #%d of %s: %w", pr, factory.Ref(letter, number), err)
 	}
 	return nil
 }

@@ -143,15 +143,20 @@ FROM (
     SELECT w.id, w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number, CAST(w.pr_url AS TEXT) AS pr_url,
         CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
             WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = w.pr_url) AS INTEGER) AS needs_comment,
-        CAST(w.ended = 1 AND w.pr_closed = 0 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+        CAST(w.pr_next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
             WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
     FROM work_items w
     JOIN tickets t ON t.id = w.ticket_id
-    WHERE t.tracker = ?1 AND w.pr_number > 0 AND w.pr_url != ''
+    WHERE t.tracker = ?2 AND w.pr_number > 0 AND w.pr_url != ''
 ) prs
 WHERE needs_comment = 1 OR needs_done = 1
 ORDER BY id
 `
+
+type PullRequestsMissingTicketWritesParams struct {
+	Now     string
+	Tracker string
+}
 
 type PullRequestsMissingTicketWritesRow struct {
 	Letter       string
@@ -163,8 +168,8 @@ type PullRequestsMissingTicketWritesRow struct {
 	NeedsDone    int64
 }
 
-func (q *Queries) PullRequestsMissingTicketWrites(ctx context.Context, tracker string) ([]PullRequestsMissingTicketWritesRow, error) {
-	rows, err := q.db.QueryContext(ctx, pullRequestsMissingTicketWrites, tracker)
+func (q *Queries) PullRequestsMissingTicketWrites(ctx context.Context, arg PullRequestsMissingTicketWritesParams) ([]PullRequestsMissingTicketWritesRow, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestsMissingTicketWrites, arg.Now, arg.Tracker)
 	if err != nil {
 		return nil, err
 	}
@@ -194,19 +199,25 @@ func (q *Queries) PullRequestsMissingTicketWrites(ctx context.Context, tracker s
 	return items, nil
 }
 
-const setPullRequestClosed = `-- name: SetPullRequestClosed :execrows
-UPDATE work_items SET pr_closed = 1
-WHERE letter = ?1 AND number = ?2 AND pr_number = ?3
+const setPullRequestNextRead = `-- name: SetPullRequestNextRead :execrows
+UPDATE work_items SET pr_next_read = ?1
+WHERE letter = ?2 AND number = ?3 AND pr_number = ?4
 `
 
-type SetPullRequestClosedParams struct {
+type SetPullRequestNextReadParams struct {
+	NextRead string
 	Letter   string
 	Number   int64
 	PrNumber sql.NullInt64
 }
 
-func (q *Queries) SetPullRequestClosed(ctx context.Context, arg SetPullRequestClosedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setPullRequestClosed, arg.Letter, arg.Number, arg.PrNumber)
+func (q *Queries) SetPullRequestNextRead(ctx context.Context, arg SetPullRequestNextReadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setPullRequestNextRead,
+		arg.NextRead,
+		arg.Letter,
+		arg.Number,
+		arg.PrNumber,
+	)
 	if err != nil {
 		return 0, err
 	}

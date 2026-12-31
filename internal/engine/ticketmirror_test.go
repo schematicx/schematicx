@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -52,21 +53,45 @@ func (g *onePullGitHub) readCount() int {
 	return g.reads
 }
 
-// endedJiraFixture is a G-1 from ABC-12 with PR #5, read from gh, that ended from a, the only station of its factory,
-// which is no merge station.
-func endedJiraFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub) fixture {
+// mirrorFixture is a fixture whose clock moves only with passAfter.
+type mirrorFixture struct {
+	fixture
+	t     *testing.T
+	clock *testClock
+}
+
+// passAfter runs a pass once the clock is d later.
+func (f mirrorFixture) passAfter(d time.Duration) {
+	f.t.Helper()
+	f.clock.set(f.clock.now().Add(d))
+	f.engine.MirrorPullRequestsOnTickets(f.t.Context())
+}
+
+// mirroredPRFixture is a G-1 from ABC-12 at stations' first with PR #5, read from gh.
+func mirroredPRFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub, stations ...factory.Station) mirrorFixture {
 	t.Helper()
-	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("a", to(factory.End)))
+	f := mirrorFixture{
+		fixture: jiraTicketFixture(t, api, &bytes.Buffer{}, stations...), t: t, clock: &testClock{at: time.Now()},
+	}
+	f.engine.Now = f.clock.now
 	f.engine.TicketComments = jira.NewTracker(api, jiraSite)
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
-	setPR(t, f, 5)
+	setPR(t, f.fixture, 5)
+	return f
+}
+
+// endedJiraFixture is a G-1 from ABC-12 with PR #5, read from gh, that ended from a, the only station of its factory,
+// which is no merge station.
+func endedJiraFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub) mirrorFixture {
+	t.Helper()
+	f := mirroredPRFixture(t, api, gh, station("a", to(factory.End)))
 	scriptedClaude(t, f.engine, "finish_ok")
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
-	assertDoneAtEnd(t, f)
+	assertDoneAtEnd(t, f.fixture)
 	return f
 }
 
@@ -96,11 +121,11 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAPersonMergesThePRAfterT
 		t.Fatalf("ABC-12 in category %q before the merge, want indeterminate", got)
 	}
 
-	// When a person merges PR #5 and two more passes run
+	// When a person merges PR #5 and two more passes run, five minutes apart
 	gh.set(ghPull(5, "closed", true))
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	f.passAfter(5 * time.Minute)
 	reads := gh.readCount()
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	f.passAfter(5 * time.Minute)
 
 	// Then ABC-12 is done, and PR #5 is no longer read
 	if got := api.Category("ABC-12"); got != "done" {
@@ -130,24 +155,74 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneAfterTheReadAtTheEndFailed(t
 	}
 }
 
-func TestMirrorPullRequestsOnTickets_StopsReadingAPRClosedWithoutAMerge(t *testing.T) {
+func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAClosedPRIsReopenedAndMerged(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 from ABC-12 that ended with its PR #5 closed without a merge
+	// Given G-1 from ABC-12 that ended with its PR #5 closed without a merge, as a pass read
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", false)}
 	f := endedJiraFixture(t, api, gh)
-
-	// When two passes run
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
-	reads := gh.readCount()
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
-
-	// Then the second did not read PR #5, and ABC-12 is still in progress
-	if got := gh.readCount(); got != reads {
-		t.Errorf("PR #5 was read %d more times once closed, want none", got-reads)
-	}
+	f.passAfter(0)
 	if got := api.Category("ABC-12"); got != "indeterminate" {
-		t.Errorf("ABC-12 in category %q, want indeterminate", got)
+		t.Fatalf("ABC-12 in category %q while PR #5 is closed, want indeterminate", got)
+	}
+
+	// When a person reopens and merges PR #5 and a pass runs an hour later
+	gh.set(ghPull(5, "closed", true))
+	f.passAfter(time.Hour)
+
+	// Then ABC-12 is done
+	if got := api.Category("ABC-12"); got != "done" {
+		t.Errorf("ABC-12 in category %q, want done", got)
+	}
+}
+
+func TestMirrorPullRequestsOnTickets_SetsATicketDoneWhileItsWorkItemIsStillAtALaterStation(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 from ABC-12 waiting at verify, not ended, with its PR #5 merged
+	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
+	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
+
+	// When a pass runs
+	f.passAfter(0)
+
+	// Then ABC-12 is done
+	if got := api.Category("ABC-12"); got != "done" {
+		t.Errorf("ABC-12 in category %q, want done", got)
+	}
+}
+
+func TestMirrorPullRequestsOnTickets_ReadsAnUnmergedPRAgainOnlyAfterItsInterval(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name     string
+		gh       *onePullGitHub
+		interval time.Duration
+	}{
+		{"open", &onePullGitHub{pull: ghPull(5, "open", false)}, 5 * time.Minute},
+		{"unreadable", &onePullGitHub{failures: 1000}, 5 * time.Minute},
+		{"closed", &onePullGitHub{pull: ghPull(5, "closed", false)}, time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 from ABC-12 whose PR #5 a pass found not merged
+			f := mirroredPRFixture(t, &jiratest.API{}, c.gh, station("a", to(factory.End)))
+			f.passAfter(0)
+			first := c.gh.readCount()
+
+			// When one pass runs a minute before the interval is over and one at its end
+			f.passAfter(c.interval - time.Minute)
+			early := c.gh.readCount() - first
+			f.passAfter(time.Minute)
+			due := c.gh.readCount() - first - early
+
+			// Then only the second read PR #5
+			if first == 0 || early != 0 || due == 0 {
+				t.Errorf("reads of PR #5: %d at first, %d early, %d when due; want some, none, some", first, early, due)
+			}
+		})
 	}
 }
 

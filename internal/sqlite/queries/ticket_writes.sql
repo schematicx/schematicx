@@ -51,7 +51,7 @@ FROM (
     SELECT w.id, w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number, CAST(w.pr_url AS TEXT) AS pr_url,
         CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
             WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = w.pr_url) AS INTEGER) AS needs_comment,
-        CAST(w.ended = 1 AND w.pr_closed = 0 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+        CAST(w.pr_next_read <= sqlc.arg(now) AND NOT EXISTS (SELECT 1 FROM ticket_writes d
             WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
     FROM work_items w
     JOIN tickets t ON t.id = w.ticket_id
@@ -60,6 +60,6 @@ FROM (
 WHERE needs_comment = 1 OR needs_done = 1
 ORDER BY id;
 
--- name: SetPullRequestClosed :execrows
-UPDATE work_items SET pr_closed = 1
+-- name: SetPullRequestNextRead :execrows
+UPDATE work_items SET pr_next_read = sqlc.arg(next_read)
 WHERE letter = sqlc.arg(letter) AND number = sqlc.arg(number) AND pr_number = sqlc.arg(pr_number);

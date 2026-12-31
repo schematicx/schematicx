@@ -233,10 +233,11 @@ rejects shows there too, while the other projects are still polled.
 
 The engine writes two things to a Jira ticket, through the gateway ([gateway.md](gateway.md#jira)):
 
-- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and once the
-  work item has ended and its PR is merged, to one of category Done, with or without a merge station (`closeOutOnEnd`).
-  A PR still open at the end, or that GitHub could not be asked about, is read again each poll round until it is merged
-  or closed (`MirrorPullRequestsOnTickets`). A work item without a PR, or whose PR is closed without a merge, leaves its
+- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and once its PR
+  is merged, to one of category Done, with or without a merge station and also while the work item is still at a later
+  station, such as one that verifies the merge. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
+  rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
+  every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
   ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
   the one to a status named In Progress or Done, or else the first. A ticket already in that category or further along
   is not moved back. When the workflow offers no fitting move, or only one that asks for a field, that is logged once as
