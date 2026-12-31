@@ -64,6 +64,8 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: GitHub gave no answer to the update of "+
 			"its branch within %s; nothing was merged. Call merge_pr again, which reads the PR first", number,
 			s.githubTimeout())), nil
+	case err != nil && outcomeUnknown(err):
+		return s.updateUnanswered(ctx, number, head)
 	case err != nil:
 		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: merge_pr could not ask GitHub to update "+
 			"its branch: %s; nothing was merged. Call merge_pr again, which reads the PR first", number,
@@ -77,6 +79,12 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: GitHub refused the update: %d %s; "+
 			"nothing was merged", number, answer.Status, strings.TrimSuffix(answer.Message, "."))), nil
 	}
+	return s.holdForUpdatedBranch(ctx, number, head)
+}
+
+// holdForUpdatedBranch records head as the one GitHub updated PR number's branch from and holds the work item until
+// GitHub has finished with the new head.
+func (s ToolSet) holdForUpdatedBranch(ctx context.Context, number int, head string) (ToolResult, error) {
 	at := s.engine.now()
 	entry, err := factory.NewEntry(factory.KindEvent, factory.EventData{
 		Event: factory.EventBranchUpdated, PR: number, Head: head, At: formatTime(at),
@@ -91,6 +99,37 @@ func (s ToolSet) updateBranch(ctx context.Context, number int, head string) (Too
 	}
 	return s.holdUntilSettled(ctx, fmt.Sprintf("pull request #%d was behind its base, so merge_pr had GitHub update "+
 		"its branch; the checks on the new head have to finish first", number), branchUpdateHoldShort), nil
+}
+
+// updateUnanswered answers an update of PR number's branch, pinned to head, whose answer was lost after it went out,
+// by reading the PR: a head moved off head means GitHub updated the branch. An unchanged head is refused rather than
+// held; a later update stays pinned to head, so it cannot update the branch twice.
+func (s ToolSet) updateUnanswered(ctx context.Context, number int, head string) (ToolResult, error) {
+	const lost = "GitHub's answer to the update of its branch was lost"
+	pr, err := s.pulls().PullRequest(s.githubCtx(ctx), s.run.Repo, number)
+	switch {
+	case err == nil && hasConflicts(pr):
+		return mergeRefused(fmt.Sprintf("pull request #%d cannot be merged now: it has conflicts with its base",
+			number)), nil
+	case err == nil && pr.HeadSHA != head:
+		return s.holdForUpdatedBranch(ctx, number, head)
+	case err == nil:
+		return mergeRefused(fmt.Sprintf("pull request #%d was not updated: %s, and its branch was not updated when "+
+			"read after it; nothing was merged. Call merge_pr again, which reads the PR first", number, lost)), nil
+	case spent(ctx):
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be updated: %s, and merge_pr ran out of its %s "+
+			"before the PR could be read; nothing was merged. Call merge_pr again, which reads the PR first", number,
+			lost, s.mergePRLimit())), nil
+	case ctx.Err() != nil:
+		return ToolResult{}, ctx.Err()
+	default:
+		why := commandoutput.FirstLine(err.Error(), err)
+		if s.timedOut(ctx, err) {
+			why = fmt.Sprintf("the request for pull request #%d got no answer within %s", number, s.githubTimeout())
+		}
+		return mergeRefused(fmt.Sprintf("pull request #%d may not be updated: %s, and the PR could not be read: %s; "+
+			"nothing was merged. Call merge_pr again, which reads the PR first", number, lost, why)), nil
+	}
 }
 
 // updateRaced reports whether GitHub refused a branch update because the PR's head is no longer the one it was pinned
