@@ -157,9 +157,6 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		state := "closed"
 		if existing.Merged {
 			state = "merged"
-			if err := s.recordMissedMerge(ctx, *existing); err != nil {
-				return ToolResult{}, err
-			}
 		}
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
@@ -207,24 +204,6 @@ func (s ToolSet) recordPullRequest(ctx context.Context, pr github.PullRequest) e
 	}
 	s.engine.Events.Changed(factory.Ref(s.run.Letter, s.run.Number))
 	return nil
-}
-
-// recordMissedMerge records pr, merged, for a Jira ticket's work item that has no PR stored, as after a stop between
-// opening and storing it, so that the ticket still gets its link and goes to done. One merged before the work item
-// existed is another home's, whose branch had the same name.
-func (s ToolSet) recordMissedMerge(ctx context.Context, pr github.PullRequest) error {
-	w, err := s.engine.Store.WorkItem(ctx, s.run.Letter, s.run.Number)
-	if err != nil {
-		return err
-	}
-	if w.Ticket.JiraKey() == "" || pr.MergedAt.Before(w.CreatedAt) {
-		return nil
-	}
-	number, _, err := s.engine.Store.PullRequest(ctx, s.run.ID)
-	if err != nil || number != 0 {
-		return err
-	}
-	return s.recordPullRequest(ctx, pr)
 }
 
 const pushBranchName = "push_branch"

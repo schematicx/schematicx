@@ -60,15 +60,17 @@ func (g *onePullGitHub) readCount() int {
 // mirrorFixture is a fixture whose clock moves only with passAfter.
 type mirrorFixture struct {
 	fixture
-	t     *testing.T
-	clock *testClock
+	t       *testing.T
+	clock   *testClock
+	tracker jiraTracker
 }
 
-// passAfter runs a pass once the clock is d later.
+// passAfter runs a pass once the clock is d later, and then sends the pending writes.
 func (f mirrorFixture) passAfter(d time.Duration) {
 	f.t.Helper()
 	f.clock.set(f.clock.now().Add(d))
 	f.engine.MirrorPullRequestsOnTickets(f.t.Context())
+	sendJiraWrites(f.t, f.fixture, f.tracker)
 }
 
 // mirroredPRFixture is a G-1 from ABC-12 at stations' first with PR #5, read from gh.
@@ -76,9 +78,10 @@ func mirroredPRFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub, stati
 	t.Helper()
 	f := mirrorFixture{
 		fixture: jiraTicketFixture(t, api, &bytes.Buffer{}, stations...), t: t, clock: &testClock{at: time.Now()},
+		tracker: jira.NewTracker(api, jiraSite),
 	}
 	f.engine.Now = f.clock.now
-	f.engine.TicketComments = jira.NewTracker(api, jiraSite)
+	f.engine.TicketComments = true
 	server := httptest.NewServer(gh)
 	t.Cleanup(server.Close)
 	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
@@ -96,6 +99,7 @@ func endedJiraFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub) mirror
 		t.Fatalf("RunOnce: %v", err)
 	}
 	assertDoneAtEnd(t, f.fixture)
+	sendJiraWrites(t, f.fixture, f.tracker)
 	return f
 }
 
@@ -120,7 +124,7 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAPersonMergesThePRAfterT
 	// Given G-1 from ABC-12 that ended with its PR #5 open, and a pass that left ABC-12 in progress
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "open", false)}
 	f := endedJiraFixture(t, api, gh)
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	f.passAfter(0)
 	if got := api.Category("ABC-12"); got != "indeterminate" {
 		t.Fatalf("ABC-12 in category %q before the merge, want indeterminate", got)
 	}
@@ -151,7 +155,7 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneAfterTheReadAtTheEndFailed(t
 	}
 
 	// When the next pass runs
-	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	f.passAfter(0)
 
 	// Then ABC-12 is done
 	if got := api.Category("ABC-12"); got != "done" {
@@ -213,7 +217,7 @@ func TestMirrorPullRequestsOnTickets_MovesATicketThroughInProgressToDoneInAStepw
 			// Given G-1 at verify with its PR #5 merged and ABC-12 still to do, in a Jira offering done only from in progress
 			api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
 			f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
-			f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+			f.tracker = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
 			if c.writes == 0 {
 				deleteTicketWrites(t, f.fixture)
 			}
@@ -284,12 +288,14 @@ func TestMirrorPullRequestsOnTickets_CommentsAPRStoredJustBeforeARestartOnce(t *
 	// Given G-1 from ABC-12, not ended, whose PR was stored without its comment, as at a stop right after storing it
 	api := &jiratest.API{}
 	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("a", to(factory.End)))
-	f.engine.TicketComments = jira.NewTracker(api, jiraSite)
+	f.engine.TicketComments = true
 	setPR(t, f, 12)
 
-	// When two passes run
+	// When two passes run, each before a round that sends the pending writes
 	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
 	f.engine.MirrorPullRequestsOnTickets(t.Context())
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
 
 	// Then ABC-12 has one comment, linking to the PR
 	var got []string
@@ -321,7 +327,7 @@ func TestMirrorPullRequestsOnTickets_KeepsNoDoneWhileItsInProgressCannotBeKept(t
 	// which the store could keep no in progress write
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
 	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
-	f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+	f.tracker = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
 	deleteTicketWrites(t, f.fixture)
 	store := f.engine.Store
 	f.engine.Store = inProgressUnkept{store}

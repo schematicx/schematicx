@@ -13,7 +13,7 @@ import (
 // moves to End and its PR, stored with run runID, is merged, whether the factory or a person merged it and whichever
 // station w ends from. In a factory without a merge station it does so only for a Jira ticket, since a GitHub issue is
 // closed by its PR's body. Like the moves, the tracker only mirrors the store, so a failing call is logged; a Jira
-// ticket's is kept and tried again by the poller, and a sub-task's is dropped. A Jira ticket whose PR is not merged yet
+// ticket's is kept and sent by the poller, and a sub-task's is dropped. A Jira ticket whose PR is not merged yet
 // or cannot be read is left to MirrorPullRequestsOnTickets. The branch is kept. Call it outside lockRef.
 // Recreates MergeCloseout.closeOut of the old engine at 723c29a5.
 func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID int64, next string) {
@@ -59,8 +59,6 @@ func (r *Engine) setTicketDone(ctx context.Context, w factory.WorkItem) {
 				"work_item", w.Ref(), "ticket", w.Ticket.Key, "err", err)
 			return
 		}
-		workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, ticket.StateChange{State: factory.InProgress},
-			r.now())
 	}
 	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
 	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())

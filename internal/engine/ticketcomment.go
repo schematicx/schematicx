@@ -11,11 +11,11 @@ import (
 
 // commentPullRequestOnTicket comments the link to PR number of repo, at url, on the Jira ticket of the work item
 // letter-number, once per PR, so whoever wrote the ticket finds the PR; a GitHub issue is linked by the PR's own body
-// instead. A comment Jira does not take now is kept and tried again by the poller.
+// instead. The comment is only kept here; the Jira poller posts it.
 func (r *Engine) commentPullRequestOnTicket(ctx context.Context, letter string, workItem int, repo string, number int,
 	url string,
 ) {
-	if r.TicketComments == nil {
+	if !r.TicketComments {
 		return
 	}
 	w, err := r.Store.WorkItem(ctx, letter, workItem)
@@ -25,7 +25,7 @@ func (r *Engine) commentPullRequestOnTicket(ctx context.Context, letter string, 
 		return
 	}
 	markdown := fmt.Sprintf("Pull request: [%s#%d](%s)", repo, number, url)
-	workitem.CommentOnTicket(ctx, r.TicketComments, r.Store, r.Logger, w, url, markdown, r.now())
+	workitem.CommentOnTicket(ctx, r.Store, r.Logger, w, url, markdown, r.now())
 }
 
 // unmergedPRInterval and closedPRInterval are how long a Jira ticket's PR is not read again after a read that did not
@@ -41,7 +41,7 @@ const (
 // closed without a merge, which can be reopened, after closedPRInterval. A failure is logged; without TicketComments, so
 // without Jira, it does nothing.
 func (r *Engine) MirrorPullRequestsOnTickets(ctx context.Context) {
-	if r.TicketComments == nil {
+	if !r.TicketComments {
 		return
 	}
 	prs, err := r.Store.PullRequestsMissingTicketWrites(ctx, factory.JiraTracker, r.now())

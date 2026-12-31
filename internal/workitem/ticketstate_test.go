@@ -51,13 +51,13 @@ func pendingJiraWrites(t *testing.T, s *sqlite.Store) []string {
 	return writes
 }
 
-// pollOnce retries p's pending writes and then polls, as Run does side by side.
+// pollOnce polls and then retries p's pending writes, as Run does side by side.
 func pollOnce(t *testing.T, p *workitem.Poller) {
 	t.Helper()
-	if err := p.RetryWrites(t.Context()); err != nil {
+	if err := p.PollOnce(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.PollOnce(t.Context()); err != nil {
+	if err := p.RetryWrites(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -192,7 +192,7 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 	log := slog.New(slog.DiscardHandler)
 
 	// When retrying the pending Jira writes
-	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, pollTime); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, clockAt(pollTime)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -208,7 +208,7 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.T) {
 	// Given G-1 from ABC-7 with a pending in progress write, in a Jira offering done only from in progress
 	s := sqlitetest.Open(t)
-	w := jiraWorkItem(t, s, "ABC-7")
+	w := jiraWorkItem(t, s)
 	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 	// When setting G-1's ticket done, and then retrying the pending writes
 	workitem.SetTicketState(t.Context(), tracker, s, log, w,
 		ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, pollTime)
-	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, pollTime); err != nil {
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName, clockAt(pollTime)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -239,7 +239,7 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing.T) {
 	// Given G-1 from ABC-7 with a pending comment that Jira refuses with a 403, and a later pending done write
 	s := sqlitetest.Open(t)
-	w := jiraWorkItem(t, s, "ABC-7")
+	w := jiraWorkItem(t, s)
 	if _, err := s.AddTicketCommentWrite(t.Context(), "G", w.Number, prLink, prComment, pollTime); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +267,7 @@ func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing
 func TestRetryTicketWrites_TriesAWriteJiraKeepsRefusingEachRoundAtFirstAndThenHourlyUntilItIsTaken(t *testing.T) {
 	// Given G-1 from ABC-7 with a pending in progress write, which Jira refuses with a 403 for 30 tries
 	s := sqlitetest.Open(t)
-	w := jiraWorkItem(t, s, "ABC-7")
+	w := jiraWorkItem(t, s)
 	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +284,7 @@ func TestRetryTicketWrites_TriesAWriteJiraKeepsRefusingEachRoundAtFirstAndThenHo
 		before := len(api.Posted())
 		for minute := from; minute < to; minute++ {
 			if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, slog.New(slog.DiscardHandler),
-				jira.TrackerName, pollTime.Add(time.Duration(minute)*time.Minute)); err != nil {
+				jira.TrackerName, clockAt(pollTime.Add(time.Duration(minute)*time.Minute))); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -323,7 +323,7 @@ func TestRun_AdmitsATicketWhileTheRetryOfAnothersWriteHangs(t *testing.T) {
 	// Given G-1 from ABC-7 with a pending in progress write, a Jira that never answers its move, and a new ABC-8
 	// labelled factory:g and ready by alice
 	s := sqlitetest.Open(t)
-	w := jiraWorkItem(t, s, "ABC-7")
+	w := jiraWorkItem(t, s)
 	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func (fullStore) AddTicketStateWrite(context.Context, string, int, factory.State
 func TestSetTicketState_SendsNoMoveOfAJiraTicketThatCouldNotBeKept(t *testing.T) {
 	// Given G-1 from ABC-7 and a store that can keep no write
 	s := sqlitetest.Open(t)
-	w := jiraWorkItem(t, s, "ABC-7")
+	w := jiraWorkItem(t, s)
 	api := &jiratest.API{}
 	api.Put("ABC-7", "alice")
 	var logs bytes.Buffer
@@ -380,5 +380,93 @@ func TestSetTicketState_SendsNoMoveOfAJiraTicketThatCouldNotBeKept(t *testing.T)
 	}
 	if !strings.Contains(logs.String(), "disk full") {
 		t.Errorf("log %q names no failure", logs.String())
+	}
+}
+
+func TestSetTicketState_KeepsAJiraTicketsMoveWithoutCallingJira(t *testing.T) {
+	// Given G-1 from ABC-7
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s)
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice")
+
+	// When setting its ticket in progress
+	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net"), s,
+		slog.New(slog.DiscardHandler), w, ticket.StateChange{State: factory.InProgress}, pollTime)
+
+	// Then Jira got no move, and the move is pending
+	if got := api.Posted(); len(got) != 0 {
+		t.Errorf("transition POSTs = %v, want none", got)
+	}
+	if diff := cmp.Diff([]string{"ABC-7 in_progress"}, pendingJiraWrites(t, s)); diff != "" {
+		t.Errorf("pending writes (-want +got):\n%s", diff)
+	}
+}
+
+// slowJira is a Jira that fails each write ten minutes after it began, by its own clock.
+type slowJira struct {
+	now   time.Time
+	tries int
+}
+
+func (j *slowJira) fail() error {
+	j.tries++
+	j.now = j.now.Add(10 * time.Minute)
+	return errors.New("timed out")
+}
+
+func (j *slowJira) SetState(context.Context, string, ticket.StateChange) error { return j.fail() }
+
+func (j *slowJira) PostComment(context.Context, string, string) (string, error) { return "", j.fail() }
+
+func (j *slowJira) OwnComment(context.Context, string, string) (string, error) { return "", nil }
+
+func TestRetryTicketWrites_WaitsFromWhenASlowTryFailedNotFromWhenItBegan(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		keep func(*sqlite.Store, factory.WorkItem) (factory.TicketWrite, error)
+	}{
+		{"a move", func(s *sqlite.Store, w factory.WorkItem) (factory.TicketWrite, error) {
+			return s.AddTicketStateWrite(t.Context(), w.Letter, w.Number, factory.InProgress, pollTime)
+		}},
+		{"a comment", func(s *sqlite.Store, w factory.WorkItem) (factory.TicketWrite, error) {
+			return s.AddTicketCommentWrite(t.Context(), w.Letter, w.Number, prLink, prComment, pollTime)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Given a pending write that failed four times, so that it waits two minutes after the fifth failure
+			s := sqlitetest.Open(t)
+			w := jiraWorkItem(t, s)
+			kept, err := c.keep(s, w)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 4 {
+				if err := s.SetTicketWriteOutcome(t.Context(), kept.ID, factory.WritePending, "503", pollTime); err != nil {
+					t.Fatal(err)
+				}
+			}
+			api := &slowJira{now: pollTime}
+			retry := func() {
+				t.Helper()
+				if err := workitem.RetryTicketWrites(t.Context(), api, api, s, slog.New(slog.DiscardHandler),
+					jira.TrackerName, func() time.Time { return api.now }); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// When a try fails after ten minutes, and retries run one and two minutes after that
+			retry()
+			api.now = api.now.Add(time.Minute)
+			retry()
+			early := api.tries
+			api.now = api.now.Add(time.Minute)
+			retry()
+
+			// Then only the later retry tries the write again
+			if early != 1 || api.tries != 2 {
+				t.Errorf("tries = %d after a minute and %d after two, want 1 and 2", early, api.tries)
+			}
+		})
 	}
 }

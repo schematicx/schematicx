@@ -401,8 +401,8 @@ type Engine struct {
 	// now, on RefreshIssue, and for the end check, sets the ticket's state on each move and closes it when its PR is
 	// merged at end; nil keeps the stored text on Retry and sets no state.
 	Tickets TicketTracker
-	// TicketComments comments each PR's link on its work item's Jira ticket once; nil comments on none.
-	TicketComments workitem.TicketCommenter
+	// TicketComments says whether each PR's link is kept as a comment for its work item's Jira ticket.
+	TicketComments bool
 	// Labels adds the done label to a merged sub-issue; nil adds none.
 	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.

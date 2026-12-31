@@ -15,16 +15,18 @@ func TestOpenPR_CalledTwiceForOnePRKeepsOneCommentOnTheJiraTicket(t *testing.T) 
 	f := jiraPRFixture(t, gh)
 	api := &jiratest.API{}
 	api.Put("ABC-12", "alice")
-	f.engine.TicketComments = jira.NewTracker(api, jiraSite)
+	f.engine.TicketComments = true
 	fakePRSummary(t, "echo Summary.")
 
-	// When the agent commits a file and calls open_pr twice, the second finding the PR the first opened
+	// When the agent commits a file and calls open_pr twice, the second finding the PR the first opened, and the
+	// pending writes are sent
 	out := filepath.Join(t.TempDir(), "answer")
 	fakeClaudeStream(t, f.engine, "success.jsonl", commitScript(filepath.Join(t.TempDir(), "head"))+
 		"\ntool open_pr '{}' '"+out+"'\ntool open_pr '{}' '"+out+"'")
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
 
 	// Then one PR was opened, ABC-12 has one comment linking to it, and its write is done as that comment
 	if posts := gh.posts(); len(posts) != 1 {

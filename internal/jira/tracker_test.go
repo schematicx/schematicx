@@ -627,3 +627,39 @@ func TestTracker_OwnCommentReadsNoPageAfterTheOneHoldingTheLink(t *testing.T) {
 		t.Errorf("OwnComment = %q, %v; want %q", got, err, want)
 	}
 }
+
+// shrinkingComments is an API whose issue ABC-1 loses its first comment right after the first page of comments is read.
+type shrinkingComments struct {
+	jira.API
+	fake *fakeJira
+}
+
+func (s shrinkingComments) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	page, err := s.API.Comments(ctx, key, startAt)
+	if startAt == 0 {
+		s.fake.deleteFirstComment("ABC-1")
+	}
+	return page, err
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenADeletedCommentMovedItToAReadPlace(t *testing.T) {
+	// Given ABC-1 with a page of alice's comments, then the factory's linking to PR 5 and one more of alice's, whose
+	// first comment is deleted once the first page is read
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	for range pageSize {
+		fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	}
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	tracker := jira.NewTracker(shrinkingComments{jira.NewClient(site, fakeAuthorization), fake}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
+	}
+}

@@ -275,7 +275,8 @@ func (tr Tracker) PostComment(ctx context.Context, key, markdown string) (string
 }
 
 // OwnComment answers the id of the oldest comment on the issue with key (ABC-12) by the access's own account whose
-// text links to link or holds it, "" when there is none.
+// text links to link or holds it, "" when there is none. It answers an error when a comment it had read was deleted
+// meanwhile, since that moves a later one to a place it takes for read.
 func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, error) {
 	if err := checkKey(key); err != nil {
 		return "", err
@@ -284,20 +285,30 @@ func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, err
 	if err != nil {
 		return "", err
 	}
+	last := ""
 	for read := 0; ; {
-		page, err := tr.api.Comments(ctx, key, read)
+		// Each later page starts at the last comment read: another one in its place tells that one was deleted.
+		page, err := tr.api.Comments(ctx, key, max(read-1, 0))
 		if err != nil {
 			return "", err
 		}
-		for _, c := range page.Comments {
+		unread := page.Comments
+		if read > 0 {
+			if len(unread) == 0 || unread[0].ID != last {
+				return "", fmt.Errorf("look for a comment on %s: its comments changed while they were read", key)
+			}
+			unread = unread[1:]
+		}
+		for _, c := range unread {
 			if c.Author.AccountID == own && holdsLink(c.Body, link) {
 				return c.ID, nil
 			}
 		}
-		read += len(page.Comments)
-		if len(page.Comments) == 0 || read >= page.Total {
+		read += len(unread)
+		if len(unread) == 0 || read >= page.Total {
 			return "", nil
 		}
+		last = unread[len(unread)-1].ID
 	}
 }
 

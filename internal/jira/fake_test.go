@@ -252,6 +252,12 @@ func (f *fakeJira) changes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (f *fakeJira) deleteFirstComment(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.comments[key] = f.comments[key][1:]
+}
+
 // putComment adds a comment by author with body to the issue with key.
 func (f *fakeJira) putComment(key, author string, body json.RawMessage) string {
 	f.mu.Lock()

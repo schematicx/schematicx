@@ -234,9 +234,9 @@ func (p *Poller) Run(ctx context.Context) {
 	p.every(ctx, "poll the tracker", p.PollOnce)
 }
 
-// RetryWrites tries the pending writes of WritesOf's tickets that are due again.
+// RetryWrites sends the pending writes of WritesOf's tickets that are due.
 func (p *Poller) RetryWrites(ctx context.Context) error {
-	return RetryTicketWrites(ctx, p.Tracker, p.Comments, p.Store, p.Logger, p.WritesOf, p.now())
+	return RetryTicketWrites(ctx, p.Tracker, p.Comments, p.Store, p.Logger, p.WritesOf, p.now)
 }
 
 // every calls pass at once and then every Interval until ctx is done, logging each failure as what.

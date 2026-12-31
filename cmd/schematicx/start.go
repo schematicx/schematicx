@@ -883,7 +883,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: tracker, Tickets: tracker, TicketComments: jiraComments(cfg, throughGateway), Labels: tracker,
+		Issues: tracker, Tickets: tracker, TicketComments: cfg.Jira != nil, Labels: tracker,
 		Pulls: throughGateway, Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities, cfg),
 		MayMerge: settings.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,

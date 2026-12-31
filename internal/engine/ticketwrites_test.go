@@ -31,6 +31,21 @@ func jiraTicketFixture(t *testing.T, api *jiratest.API, logs *bytes.Buffer, stat
 	return f
 }
 
+// jiraTracker sends and finds what the engine writes to Jira tickets.
+type jiraTracker interface {
+	workitem.StateSetter
+	workitem.TicketCommenter
+}
+
+// sendJiraWrites sends f's pending writes through tracker, as a round of the Jira poller's loop does.
+func sendJiraWrites(t *testing.T, f fixture, tracker jiraTracker) {
+	t.Helper()
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, f.store, f.engine.Logger, jira.TrackerName,
+		f.engine.Now); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func pendingJira(t *testing.T, f fixture) []string {
 	t.Helper()
 	pending, err := f.store.PendingTicketWrites(t.Context(), jira.TrackerName)
@@ -48,18 +63,19 @@ func TestRunOnce_AFailingJiraMoveStillMovesTheWorkItemAndThePollMakesItLater(t *
 	t.Parallel()
 
 	// Given G-1 from Jira issue ABC-12 at station a of a factory a → b → end, a claude that finishes at both, and a
-	// Jira answering its first two moves 503 without making them
+	// Jira answering its first move 503 without making it
 	api := &jiratest.API{}
 	unavailable := &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issue/ABC-12/transitions", Code: 503}
-	api.AnswerNext(jiratest.Answer{Err: unavailable}, jiratest.Answer{Err: unavailable})
+	api.AnswerNext(jiratest.Answer{Err: unavailable})
 	var logs bytes.Buffer
 	f := jiraTicketFixture(t, api, &logs, station("a", to("b")), station("b", to(factory.End)))
 	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
 
-	// When the engine runs once
+	// When the engine runs once and the pending writes are sent
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
 
 	// Then both runs are done, the failure of ABC-12 is logged, ABC-12 is still to do and its write is pending
 	want := []visit{
@@ -109,10 +125,12 @@ func TestRunOnce_AJiraWorkflowWithoutAFittingMoveWarnsOnceAndIsNotTriedAgain(t *
 	f := jiraTicketFixture(t, api, &logs, station("a", to("b")), station("b", to("c")), station("c", to(factory.End)))
 	scriptedClaude(t, f.engine, "finish_ok", "finish_ok", "finish_ok")
 
-	// When the engine runs once
+	// When the engine runs once and two rounds send the pending writes
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
 
 	// Then G-1 went through every station, one warning names ABC-12, and Jira got only the first try
 	want := []visit{

@@ -244,22 +244,22 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
   only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
   is.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
-  comment was never kept, as after a stop between the two, gets it at the next poll round. Every PR a work item had
-  counts, also one another PR replaced, and one merged before the engine could store it, which `open_pr` stores then.
+  comment was never kept, as after a stop between the two, gets it at the next poll round. Every PR stored for a work
+  item counts, also one another PR replaced. A PR the engine never stored, because GitHub's answer to its creation was
+  lost, and that was merged before the next `open_pr` gets no comment and does not move the ticket.
 
 The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
 
-Each write is kept in the store and then tried once on the spot, unless another write is being sent just then or an
-earlier move of the ticket is still pending. The admission, `open_pr` or merge that makes the write waits for that one
-try, until Jira answers or its requests time out, and then goes on whatever the outcome. A write Jira did not take, such
-as one failing on a network error or for want of a permission, stays in the store. A loop of its own, beside the polls
-and as often as they are, tries the pending writes again, so no run and no admission waits for a write to succeed. Up to
-its fifth failure a write is due again at once: at the loop's next round, or earlier when the engine makes the same
-write again. After the fifth it waits two minutes, then twice as long after each further failure, up to an hour.
+The admission, `open_pr` or merge that makes a write only keeps it in the store and goes on, without waiting for Jira. A
+loop of its own, beside the polls and as often as they are, sends the pending writes, so a write reaches Jira up to a
+poll interval after it was made. A write Jira did not take, such as one failing on a network error or for want of a
+permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round. After the
+fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
 
 Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
 for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
-ticket, among the comments of the gateway's account, before it is sent again, so it is posted once.
+ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
+deleted during that look, it is looked for again at a later try instead of being sent.
 
 Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
