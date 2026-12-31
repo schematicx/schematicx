@@ -52,7 +52,7 @@ func asJSONValue(t *testing.T, v any) any {
 }
 
 // feedParser feeds lines to p one at a time and converts what it gives into run entries as the store keeps them, each
-// answer set on its call, and each tool call with only the fields the page shows.
+// answer set on its call, and each tool call with only the fields the page shows, a waiting one as running.
 func feedParser(t *testing.T, p runner.Parser, lines []string) []parsedEntry {
 	t.Helper()
 	var entries []factory.Entry
@@ -78,6 +78,9 @@ func feedParser(t *testing.T, p runner.Parser, lines []string) []parsedEntry {
 			}
 			for i, c := range d.Tools {
 				d.Tools[i] = factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State}
+				if c.Waiting {
+					d.Tools[i].State = factory.ToolRunning
+				}
 			}
 			e.Data = mustJSON(t, d)
 		}
@@ -156,6 +159,8 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 				}}},
 				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 					{Name: "Grep", Arg: "web/src", Detail: "No matches found", State: "ok"},
+				}}},
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
 					{Name: "Bash", Arg: "npm test", Detail: "npm ERR! missing script: test", State: "failed"},
 				}}},
 				{Kind: "message", Data: factory.MessageData{Text: "The button needs an aria-label."}},
@@ -197,20 +202,27 @@ func TestStreamParser_TurnsRecordedLinesIntoEntriesInOrder(t *testing.T) {
 			}}}},
 		},
 		{
-			name: "a later group whose results all came is emitted while an earlier one still waits",
+			name: "a later call whose result came is answered while an earlier one still runs",
 			lines: []string{
 				toolUse("a", "Read", `{"file_path":"a.go"}`),
 				toolUse("b", "Read", `{"file_path":"b.go"}`),
 				toolResult("b", `"package b"`),
 			},
-			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
-				{Name: "Read", Arg: "b.go", Detail: "package b", State: "ok"},
-			}}}},
+			want: []parsedEntry{
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
+					{Name: "Read", Arg: "a.go", State: "running"},
+				}}},
+				{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
+					{Name: "Read", Arg: "b.go", Detail: "package b", State: "ok"},
+				}}},
+			},
 		},
 		{
-			name:  "a tool call without its result yet gives no entry",
+			name:  "a tool call without its result yet is a running tool step",
 			lines: []string{toolUse("t1", "Read", `{"file_path":"a.go"}`)},
-			want:  nil,
+			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
+				{Name: "Read", Arg: "a.go", State: "running"},
+			}}}},
 		},
 	}
 	for _, tt := range tests {

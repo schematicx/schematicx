@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-cmp/cmp"
 
@@ -322,10 +323,11 @@ func TestStreamParser_GivesACallWhoseStreamEndedBeforeItsResultAtTheEndWithItsFu
 		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash",` +
 			`"input":{"command":"` + command + `"}}]}}`,
 	}
-	p := feedAll(lines)
+	p := agentcli.NewStreamParser(slog.New(slog.DiscardHandler))
+	outputs := feedOutputs(p, lines)
 
 	// When the stream ends
-	calls := toolCalls(p.Unanswered(now))
+	calls := toolCalls(append(outputs, p.Unanswered(now)...))
 
 	// Then the call comes out failed with no answer and its full input
 	want := []factory.ToolCall{{
@@ -462,35 +464,80 @@ func TestCodexParser_KeepsAnMCPCallsResultAndAFailedOnesError(t *testing.T) {
 	}
 }
 
-func TestStreamParser_GivesAToolResultOverTheBoundInPartsThatMakeItWhole(t *testing.T) {
+func TestStreamParser_KeepsTheFirstAndLast32KiBOfAToolResultOf1MiBWithTheCharactersLeftOut(t *testing.T) {
 	t.Parallel()
 
-	// Given a tool result of twice the bound plus 1000 bytes, with a two-byte character across the bound and a last line
-	text := strings.Repeat("a", agentcli.MaxToolText-1) + "é" + strings.Repeat("b", agentcli.MaxToolText) + "\nFAIL x"
+	// Given a tool result of 1 MiB of é, two bytes each, whose last line is a test failure
+	const last = "\nFAIL internal/x"
+	text := strings.Repeat("é", (1<<20-len(last))/2) + last
 	lines := []string{
-		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Read",` +
-			`"input":{"file_path":"a.go"}}]}}`,
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash",` +
+			`"input":{"command":"go test ./..."}}]}}`,
 		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"` +
 			strings.ReplaceAll(text, "\n", `\n`) + `"}]}}`,
 	}
 
 	// When feeding the lines to a parser
-	outputs := feedOutputs(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
+	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
 
-	// Then no output holds more than the bound of the answer, and the parts make the whole answer, with nothing cut
-	for i, o := range outputs {
-		for _, c := range o.Tools {
-			if len(c.Output) > agentcli.MaxToolText {
-				t.Errorf("output %d holds %d bytes of the answer, over the bound", i, len(c.Output))
-			}
-		}
-	}
-	calls := toolCalls(outputs)
+	// Then the answer keeps its first and last 32 KiB on whole characters, with the characters left out between them
 	if len(calls) != 1 {
 		t.Fatalf("calls = %d, want 1", len(calls))
 	}
-	if calls[0].Output != text || calls[0].OutputCut != 0 {
-		t.Errorf("output is %d bytes with %d cut, want the whole %d", len(calls[0].Output), calls[0].OutputCut, len(text))
+	head := strings.Repeat("é", 16<<10)
+	tail := strings.Repeat("é", (32<<10-len(last))/2) + last
+	left := utf8.RuneCountInString(text) - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail)
+	want := head + agentcli.LeftOut(left) + tail
+	if calls[0].Output != want || calls[0].OutputCut != left {
+		t.Errorf("output is %d bytes with %d left out, want %d bytes with %d", len(calls[0].Output), calls[0].OutputCut,
+			len(want), left)
+	}
+}
+
+func TestCodexParser_KeepsTheFirstAndLast32KiBOfACommandsInput(t *testing.T) {
+	t.Parallel()
+
+	// Given a codex command of 100 KiB, whose last word is its own
+	command := "echo " + strings.Repeat("x", 100<<10) + " end"
+	lines := []string{
+		`{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"` + command + `",` +
+			`"aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+	}
+
+	// When feeding the line to a codex parser
+	calls := feedCalls(agentcli.NewCodexParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the input keeps its first and last 32 KiB with the characters left out between them
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(calls))
+	}
+	left := len(command) - 64<<10
+	want := command[:32<<10] + agentcli.LeftOut(left) + command[len(command)-32<<10:]
+	if calls[0].Input != want || calls[0].InputCut != left {
+		t.Errorf("input is %d bytes with %d left out, want %d bytes with %d", len(calls[0].Input), calls[0].InputCut,
+			len(want), left)
+	}
+}
+
+func TestStreamParser_GivesAStartedCallAsWaitingBeforeItsResultComes(t *testing.T) {
+	t.Parallel()
+
+	// Given a claude stream with a Bash call and no result for it yet
+	lines := []string{
+		`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash",` +
+			`"input":{"command":"go test ./..."}}]}}`,
+	}
+
+	// When feeding the lines to a parser
+	calls := feedCalls(agentcli.NewStreamParser(slog.New(slog.DiscardHandler)), lines)
+
+	// Then the call is there at once, waiting for its answer
+	want := []factory.ToolCall{{
+		Name: "Bash", Arg: "go test ./...", State: agentcli.ToolOK, ID: "t1", Input: `{"command":"go test ./..."}`,
+		Waiting: true,
+	}}
+	if diff := cmp.Diff(want, calls); diff != "" {
+		t.Errorf("calls (-want +got):\n%s", diff)
 	}
 }
 

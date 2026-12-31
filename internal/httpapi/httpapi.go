@@ -804,7 +804,8 @@ func entryWire(e factory.Entry) (json.RawMessage, error) {
 	return wire, nil
 }
 
-// shownTools is the tools of a tools entry's data with only the fields the page shows.
+// shownTools is the tools of a tools entry's data with only the fields the page shows, a call waiting for its answer
+// as running.
 func shownTools(data json.RawMessage) (json.RawMessage, error) {
 	var d factory.ToolsData
 	if err := json.Unmarshal(data, &d); err != nil {
@@ -812,7 +813,11 @@ func shownTools(data json.RawMessage) (json.RawMessage, error) {
 	}
 	shown := make([]factory.ToolCall, 0, len(d.Tools))
 	for _, c := range d.Tools {
-		shown = append(shown, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+		state := c.State
+		if c.Waiting {
+			state = factory.ToolRunning
+		}
+		shown = append(shown, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: state})
 	}
 	return json.Marshal(shown)
 }

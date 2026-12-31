@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,29 +18,18 @@ const maxShownText = 200
 // argFields are the input fields that say best what a tool call is about, in the order they are looked for.
 var argFields = []string{"file_path", "path", "pattern", "command", "url", "progress"}
 
-// StreamParser turns claude's stream-json output, fed one line at a time, into outputs: assistant text, tool calls with
-// their results, and the final result with its token usage. It recreates the old engine's StreamJsonParser.
+// StreamParser turns claude's stream-json output, fed one line at a time, into outputs: assistant text, tool calls as
+// they start and their results once they come, and the final result with its token usage. It recreates the old
+// engine's StreamJsonParser.
 type StreamParser struct {
-	log       *slog.Logger
-	pending   []*toolGroup
+	log *slog.Logger
+	// waiting are the ids of the tool calls given and not answered yet, in the order they came.
+	waiting   []string
 	usage     factory.Usage
 	sawResult bool
 	errorText string
 	sessionID string
 	lastText  string
-}
-
-// toolGroup is the tool calls of one assistant message, waiting for their results.
-type toolGroup struct {
-	messageID string
-	calls     []pendingCall
-}
-
-type pendingCall struct {
-	call ToolCall
-	// parts are the Answer outputs of the parts of the call's answer after the first.
-	parts []Output
-	done  bool
 }
 
 // NewStreamParser is a parser that logs the lines it skips to log.
@@ -133,6 +123,8 @@ func (p *StreamParser) LastMessage() string {
 	return p.lastText
 }
 
+// assistant is the outputs of an assistant line: its texts, and its tool calls, given as they start and waiting for
+// their results, those next to each other as one Tools output.
 func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 	var outputs []Output
 	for _, c := range l.Message.Content {
@@ -144,69 +136,57 @@ func (p *StreamParser) assistant(l parsedLine, at time.Time) []Output {
 			p.lastText = c.Text
 			outputs = append(outputs, Output{Kind: Text, Text: c.Text, At: at})
 		case "tool_use":
-			g := p.group(l.Message.ID)
 			name := c.Name
 			if tool, ok := strings.CutPrefix(name, mcpToolPrefix); ok {
 				name = endpointToolName(tool)
 			}
-			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input)}
+			call := ToolCall{ID: c.ID, Name: name, Arg: toolArg(c.Input), State: ToolOK, Waiting: true}
 			call.setInput(string(c.Input))
-			g.calls = append(g.calls, pendingCall{call: call})
+			p.waiting = append(p.waiting, c.ID)
+			if n := len(outputs); n > 0 && outputs[n-1].Kind == Tools {
+				outputs[n-1].Tools = append(outputs[n-1].Tools, call)
+				continue
+			}
+			outputs = append(outputs, Output{Kind: Tools, Tools: []ToolCall{call}, At: at})
 		}
 	}
 	return outputs
 }
 
-// group is the waiting group of the assistant message messageID, added when there is none. claude streams each
-// content block of a message as its own line with the same message id.
-func (p *StreamParser) group(messageID string) *toolGroup {
-	if messageID != "" {
-		for _, g := range p.pending {
-			if g.messageID == messageID {
-				return g
-			}
-		}
-	}
-	g := &toolGroup{messageID: messageID}
-	p.pending = append(p.pending, g)
-	return g
-}
-
+// user is an Answer output for each tool result of a user line whose call is waiting.
 func (p *StreamParser) user(l parsedLine, at time.Time) []Output {
+	var outputs []Output
 	for _, c := range l.Message.Content {
-		if c.Type == "tool_result" {
-			p.resolve(c.ToolUseID, func(call *ToolCall) []Output {
-				text := resultText(c.Content)
-				call.Detail = cut(firstNonEmptyLine(text))
-				call.State = ToolOK
-				if c.IsError {
-					call.State = ToolFailed
-				}
-				return call.answer(text, at)
-			})
+		if c.Type != "tool_result" || !p.takeWaiting(c.ToolUseID) {
+			continue
 		}
+		text := resultText(c.Content)
+		call := ToolCall{ID: c.ToolUseID, Detail: cut(firstNonEmptyLine(text)), State: ToolOK}
+		if c.IsError {
+			call.State = ToolFailed
+		}
+		call.setAnswer(text)
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
-	return p.completeGroups(at)
+	return outputs
 }
 
-// Skipped answers the calls a tool result line too long to read names in its start, with AnswerOverLineLimit and the
-// state the line's start shows, so that their group comes out in its place.
+// Skipped answers the waiting calls a tool result line too long to read names in its start, with AnswerOverLineLimit
+// and the state the line's start shows.
 func (p *StreamParser) Skipped(prefix []byte, at time.Time) []Output {
-	ids := toolUseIDs.FindAllSubmatch(prefix, -1)
-	if len(ids) == 0 {
-		return nil
-	}
 	state := ToolOK
 	if errorResult.Match(prefix) {
 		state = ToolFailed
 	}
-	for _, id := range ids {
-		p.resolve(string(id[1]), func(call *ToolCall) []Output {
-			call.Detail, call.State = AnswerOverLineLimit, state
-			return nil
-		})
+	var outputs []Output
+	for _, id := range toolUseIDs.FindAllSubmatch(prefix, -1) {
+		if !p.takeWaiting(string(id[1])) {
+			continue
+		}
+		call := ToolCall{ID: string(id[1]), Detail: AnswerOverLineLimit, State: state}
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
-	return p.completeGroups(at)
+	return outputs
 }
 
 var (
@@ -214,73 +194,24 @@ var (
 	errorResult = regexp.MustCompile(`"is_error"\s*:\s*true`)
 )
 
-// completeGroups is the outputs of the groups whose calls all have their results, each followed by the later parts of
-// its answers. A group whose result line was skipped never completes; it must not hold back the groups after it.
-func (p *StreamParser) completeGroups(at time.Time) []Output {
-	var outputs []Output
-	var waiting []*toolGroup
-	for _, g := range p.pending {
-		if !g.complete() {
-			waiting = append(waiting, g)
-			continue
-		}
-		outputs = append(outputs, g.outputs(at)...)
-	}
-	p.pending = waiting
-	return outputs
-}
-
-// Unanswered is the outputs of each group still waiting, its calls without a result failed with NoAnswer.
+// Unanswered is an Answer output for each call still waiting, failed with NoAnswer.
 func (p *StreamParser) Unanswered(at time.Time) []Output {
-	var outputs []Output
-	for _, g := range p.pending {
-		for i := range g.calls {
-			if c := &g.calls[i]; !c.done {
-				c.done = true
-				c.call.State, c.call.Detail = ToolFailed, NoAnswer
-			}
-		}
-		outputs = append(outputs, g.outputs(at)...)
+	outputs := make([]Output, 0, len(p.waiting))
+	for _, id := range p.waiting {
+		call := ToolCall{ID: id, State: ToolFailed, Detail: NoAnswer}
+		outputs = append(outputs, Output{Kind: Answer, Tools: []ToolCall{call}, At: at})
 	}
-	p.pending = nil
+	p.waiting = nil
 	return outputs
 }
 
-// outputs is g's Tools output, read at at, followed by the later parts of its calls' answers.
-func (g *toolGroup) outputs(at time.Time) []Output {
-	tools := make([]ToolCall, 0, len(g.calls))
-	var parts []Output
-	for _, c := range g.calls {
-		tools = append(tools, c.call)
-		parts = append(parts, c.parts...)
-	}
-	return append([]Output{{Kind: Tools, Tools: tools, At: at}}, parts...)
-}
-
-// resolve gives the waiting call id its result through answer, which sets the call's fields and returns the Answer
-// outputs of its answer's later parts.
-func (p *StreamParser) resolve(id string, answer func(call *ToolCall) []Output) {
-	for _, g := range p.pending {
-		for i := range g.calls {
-			c := &g.calls[i]
-			if c.call.ID != id || c.done {
-				continue
-			}
-			c.done = true
-			c.parts = answer(&c.call)
-			return
-		}
+func (p *StreamParser) takeWaiting(id string) bool {
+	if i := slices.Index(p.waiting, id); i >= 0 {
+		p.waiting = slices.Delete(p.waiting, i, i+1)
+		return true
 	}
 	p.log.Debug("skip a tool result without its tool call", "tool_use_id", id)
-}
-
-func (g *toolGroup) complete() bool {
-	for _, c := range g.calls {
-		if !c.done {
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 func toolArg(input json.RawMessage) string {

@@ -646,7 +646,7 @@ codex's JSONL stream becomes the run's entries:
 | `thread.started` | The run's session: its `thread_id`. |
 | `item.started`, an `mcp_tool_call` | At once, a tools entry named after the tool, with its arguments as for `claude`, state `ok` and `waiting` set; a `report` call is instead a report entry, `{ kind: "report", text }`, holding its progress sentence, which the chat shows as a progress line rather than a tool step. |
 | `item.started`, a `command_execution` | At once, a tools entry `Bash` with the command, state `ok` and `waiting` set. |
-| `item.completed`, an `mcp_tool_call` or `command_execution` | The answer of the call its `id` started: it clears `waiting`, keeps the result's text, the error's message, or a command's `aggregated_output` followed by `exit code N`, and sets the state to `failed` on a `failed` status, an error or a nonzero exit code, else `ok`. It changes the stored tools entry and adds none, so the page's chat shows the call as it started. A completed call whose start never came is a tools entry of its own. |
+| `item.completed`, an `mcp_tool_call` or `command_execution` | The answer of the call its `id` started: it clears `waiting`, keeps the result's text, the error's message, or a command's `aggregated_output` followed by `exit code N`, and sets the state to `failed` on a `failed` status, an error or a nonzero exit code, else `ok`. It changes the stored tools entry and adds none, so the page's chat shows the call where it started. A completed call whose start never came is a tools entry of its own. |
 | `item.completed`, an `agent_message` | A message entry; the last one is checked for `I stopped:` as for `claude`. |
 | `turn.completed` | The turn's usage: input is `input_tokens` less `cached_input_tokens`, cache read is `cached_input_tokens`, and output is `output_tokens`. |
 | `turn.failed`, `error` | The run's failure reason: the message, cut to 300 characters, or `codex reported an error`. |
@@ -654,14 +654,17 @@ codex's JSONL stream becomes the run's entries:
 Any other line is skipped. Usage is summed over the run's turns and stored with each `turn.completed`; a run whose
 stream never completed a turn stores no usage.
 
-For both programs a call's answer is kept whole: one longer than 1 MiB comes from the runner in parts of at most 1 MiB,
-each added to the call in order, so no report outgrows the runner's body limit. A call's input is kept to 1 MiB, with
-`input_cut` the bytes left out. A line of the stream is read up to 10 MiB; a longer one is skipped, and when its start
+claude's `tool_use` blocks, too, are tools entries at once, state `ok` and `waiting` set, those of one stream line
+together; the `tool_result` that names one by its `tool_use_id` is its answer, as codex's `item.completed` is. The page
+is sent a call that is `waiting` with the state `running`, and its end state once its answer came.
+
+For both programs a call's input and its answer are each kept to 64 KiB: a longer one keeps its first and its last
+32 KiB, cut on whole characters, with a line `[… N characters left out …]` between them, and `input_cut` or
+`output_cut` is that N. A line of the stream is read up to 10 MiB; a longer one is skipped, and when its start
 names the call it answers (claude's `tool_use_id`, codex's item `id`), that call is answered in its place with the
 detail `answer not kept: its line was over the 10 MiB limit`, state `failed` when the start shows an error, a failed
 status or a nonzero exit code, else `ok`. When the stream ends, by an exit or a kill, each call still waiting is
-answered `failed` with the detail `no answer: the program ended first`: claude's group of calls is then stored as a
-tools entry, codex's started call changes to failed.
+answered `failed` with the detail `no answer: the program ended first`.
 
 A codex run fails with:
 

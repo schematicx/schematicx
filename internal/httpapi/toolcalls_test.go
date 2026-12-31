@@ -3,15 +3,20 @@ package httpapi_test
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/agentcli"
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
-	"github.com/schematicx/schematicx/internal/httpapi"
+	"github.com/schematicx/schematicx/internal/github"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 const (
@@ -118,19 +123,20 @@ func bigAnswerClaude(t *testing.T, size int, last string) string {
 		"cat '" + successStream(t) + "'"
 }
 
-func TestRunner_StoresAToolAnswerManyTimesTheReportLimitWholeWithoutTheReportBeingRefused(t *testing.T) {
+func TestRunner_StoresTheFirstAndLast32KiBOfALongToolAnswerWithTheCharactersLeftOut(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose claude's tool call answers 6 MiB and a last line, through a runner API whose body limit is 4 MiB
+	// Given G-1 whose claude's tool call answers 6 MiB and a last line
 	const size = 6 << 20
-	f, _ := newServerOverHTTP(t, nil, func(a *httpapi.RunnerAPI) { a.MaxBody = 4 << 20 })
+	const last = "\nFAIL internal/z"
+	f := newServer(t)
 	eng, _ := newStreamEngine(t, f)
 	installClaude(t, eng, bigAnswerClaude(t, size, "FAIL internal/z"))
 
 	// When the run goes to its end
 	runOnce(t, eng)
 
-	// Then it is done, and its call keeps the whole answer, to its last line, with nothing cut
+	// Then it is done, and its call keeps the answer's first and last 32 KiB with the characters left out between them
 	run := latestRun(t, f)
 	if run.Status != factory.RunDone {
 		t.Fatalf("run = %s (%s), want done", run.Status, run.FailureReason)
@@ -150,17 +156,18 @@ func TestRunner_StoresAToolAnswerManyTimesTheReportLimitWholeWithoutTheReportBei
 		}
 		calls = append(calls, data.Tools...)
 	}
-	want := strings.Repeat("a", size) + "\nFAIL internal/z"
-	if len(calls) != 1 || calls[0].Output != want || calls[0].OutputCut != 0 {
-		t.Errorf("calls = %d, want one whose output is the whole %d bytes", len(calls), len(want))
+	left := size + len(last) - 64<<10
+	want := strings.Repeat("a", 32<<10) + agentcli.LeftOut(left) + strings.Repeat("a", 32<<10-len(last)) + last
+	if len(calls) != 1 || calls[0].Output != want || calls[0].OutputCut != left {
+		t.Errorf("calls = %d, want one whose output is the first and last 32 KiB of the answer", len(calls))
 	}
 }
 
-func TestReadRunTool_ReadsACommandsAnswerOverTheBoundToItsLastLine(t *testing.T) {
+func TestReadRunTool_ReadsTheTestFailureAtTheEndOfA1MiBAnswer(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 whose claude's command answered 2.5 MiB and a last line, and a connection granted read_run
-	const size = 5 << 19
+	// Given G-1 whose claude's command answered 1 MiB ending in a test failure, and a connection granted read_run
+	const size = 1 << 20
 	c, eng := newOversightRunServer(t)
 	installClaude(t, eng, bigAnswerClaude(t, size, "FAIL internal/z"))
 	runOnce(t, eng)
@@ -196,14 +203,96 @@ func TestReadRunTool_ReadsACommandsAnswerOverTheBoundToItsLastLine(t *testing.T)
 		from = part.Next
 	}
 
-	// Then the parts make the step's data, whose call's answer ends in its last line
+	// Then the parts make the step's data, whose call's answer ends in the test failure
 	var data factory.ToolsData
 	if err := json.Unmarshal([]byte(text.String()), &data); err != nil {
 		t.Fatalf("step %d's parts are not its data: %v", step, err)
 	}
-	if len(data.Tools) != 1 || !strings.HasSuffix(data.Tools[0].Output, "aaa\nFAIL internal/z") ||
-		len(data.Tools[0].Output) != size+len("\nFAIL internal/z") {
-		t.Errorf("step %d's calls = %d, want one whose answer is the whole %d bytes to its last line", step,
-			len(data.Tools), size+len("\nFAIL internal/z"))
+	if len(data.Tools) != 1 || !strings.HasSuffix(data.Tools[0].Output, "aaa\nFAIL internal/z") {
+		t.Errorf("step %d's calls = %d, want one whose answer ends in its last line", step, len(data.Tools))
+	}
+}
+
+func TestGetWorkItem_ShowsAStartedCommandAsRunningUntilItFails(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		parser func(*slog.Logger) runner.Parser
+		start  string
+		fail   string
+		// detail is the failed call's detail: codex calls show none.
+		detail string
+	}{
+		{
+			name:   "claude",
+			parser: runner.NewClaudeParser,
+			start:  bashToolUse,
+			fail: `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,` +
+				`"content":"FAIL internal/a"}]}}`,
+			detail: "FAIL internal/a",
+		},
+		{
+			name:   "codex",
+			parser: runner.NewCodexParser,
+			start: `{"type":"item.started","item":{"id":"item_1","type":"command_execution",` +
+				`"command":"go test ./internal/...","aggregated_output":"","exit_code":null,"status":"in_progress"}}`,
+			fail: `{"type":"item.completed","item":{"id":"item_1","type":"command_execution",` +
+				`"command":"go test ./internal/...","aggregated_output":"FAIL internal/a\n","exit_code":1,` +
+				`"status":"failed"}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a session and G-1 whose agent has started go test ./internal/..., which fails later
+			f := newServer(t)
+			admitted := start.Add(-5 * time.Minute)
+			insertWorkItem(t, f.store, factory.WorkItem{
+				Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+				Ticket: github.Ticket("acme/widgets", github.Issue{
+					Number: 7, Author: "octocat", CreatedAt: admitted.Add(-time.Hour),
+				}, factory.InProgress),
+				Title: "Label the button", Body: "No label.", Station: "implement", CreatedAt: admitted,
+			})
+			runID, _, err := f.store.StartRun(t.Context(), "G", 1, admitted, entry(t, factory.KindIssue,
+				factory.IssueData{Title: "Label the button", Body: "No label.", Label: "ready", At: "2026-12-16T08:55:00Z"},
+				admitted))
+			if err != nil {
+				t.Fatalf("start run: %v", err)
+			}
+			parser := tt.parser(slog.New(slog.DiscardHandler))
+			feed := func(line string) {
+				for _, o := range parser.Feed([]byte(line), admitted) {
+					e, err := engine.OutputEntry(o)
+					if err != nil {
+						t.Fatalf("convert %+v: %v", o, err)
+					}
+					if _, err := f.store.AddRunEntry(t.Context(), runID, e); err != nil {
+						t.Fatalf("add entry: %v", err)
+					}
+				}
+			}
+			feed(tt.start)
+
+			// When getting G-1 while the command runs, and again once it failed
+			running := toolsOf(detailOf(t, f).Run.Entries)
+			feed(tt.fail)
+			failed := toolsOf(detailOf(t, f).Run.Entries)
+
+			// Then the command shows as running, and then as failed
+			call := func(state, detail string) []any {
+				return []any{[]any{map[string]any{
+					"name": "Bash", "arg": "go test ./internal/...", "detail": detail, "state": state,
+				}}}
+			}
+			if diff := cmp.Diff(call("running", ""), running); diff != "" {
+				t.Errorf("tools while running (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(call("failed", tt.detail), failed); diff != "" {
+				t.Errorf("tools once failed (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

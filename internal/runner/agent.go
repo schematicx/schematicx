@@ -68,8 +68,7 @@ const (
 	Tools
 	// End is the turn's result text.
 	End
-	// Answer is the answer, or the next part of it, of the one call in Tools, given before by a Tools output with the
-	// same call ID.
+	// Answer is the answer of the one call in Tools, given before by a Tools output with the same call ID.
 	Answer
 )
 
@@ -83,9 +82,8 @@ type Output struct {
 }
 
 // ToolCall is one tool call: its ID in the program's stream, the tool, what it was called on, the first line of its
-// result and its state, and its Input, kept to a bound with how many bytes past it were cut. Output is the text of its
-// answer, or of a part of it, and OutputCut how many bytes of the answer follow in the Answer outputs after this one.
-// Waiting is set on a call given before its answer came.
+// result and its state, its Input and the text of its answer, Output, each with how many characters were left out of
+// its middle. Waiting is set on a call given before its answer came.
 type ToolCall struct {
 	ID        string
 	Name      string

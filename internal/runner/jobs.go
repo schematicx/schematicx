@@ -340,17 +340,7 @@ func (l *Local) run(ctx context.Context, jobID int64, req TurnRequest) {
 		if !ok {
 			break
 		}
-		var turnStop *TurnStop
-		var err error
-		for _, outputs := range reportBatches(e.Outputs) {
-			var answered *TurnStop
-			if answered, err = s.send(reportsCtx, report{outputs: outputs, session: e.Session}); err != nil {
-				break
-			}
-			if answered != nil {
-				turnStop = answered
-			}
-		}
+		turnStop, err := s.send(reportsCtx, report{outputs: e.Outputs, session: e.Session})
 		if err != nil {
 			stop()
 			// Before shutdown a report that failed was refused for good or failed beyond the client's retries.
@@ -588,31 +578,4 @@ func (s *reports) send(ctx context.Context, r report) (*TurnStop, error) {
 		number = expected
 	}
 	return turnStop, callRefused
-}
-
-// maxReportText is how many bytes of text the outputs of one report hold, unless one output alone holds more. Escaped
-// as JSON, text can grow sixfold, and the report must stay under the engine's body limit.
-const maxReportText = 2 << 20
-
-// reportBatches is outputs in order, split into batches of at most maxReportText bytes of text each.
-func reportBatches(outputs []Output) [][]Output {
-	var batches [][]Output
-	start, size := 0, 0
-	for i, o := range outputs {
-		n := outputText(o)
-		if i > start && size+n > maxReportText {
-			batches = append(batches, outputs[start:i])
-			start, size = i, 0
-		}
-		size += n
-	}
-	return append(batches, outputs[start:])
-}
-
-func outputText(o Output) int {
-	n := len(o.Text)
-	for _, c := range o.Tools {
-		n += len(c.Input) + len(c.Output) + len(c.Arg) + len(c.Detail)
-	}
-	return n
 }

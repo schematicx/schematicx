@@ -68,16 +68,18 @@ type ToolsData struct {
 	Tools []ToolCall `json:"tools"`
 }
 
-// The states of a finished tool call.
+// The states of a tool call.
 const (
 	ToolOK     = "ok"
 	ToolFailed = "failed"
+	// ToolRunning is the state the page is sent for a call waiting for its answer; it is never stored.
+	ToolRunning = "running"
 )
 
 // ToolCall is one tool call: in the shape of ToolCallWire in web/src/types.ts the tool, what it was called on and the
 // first line of its result, and, kept for reading a run but not sent to the page, its ID in the program's stream, its
-// Input up to a bound with how many bytes past it were cut, the text of its answer, Output, with how many bytes of it
-// have not come yet, and Waiting while its answer has not come.
+// Input and the text of its answer, Output, each with how many characters were left out of its middle, and Waiting
+// while its answer has not come.
 type ToolCall struct {
 	Name      string `json:"name"`
 	Arg       string `json:"arg"`
@@ -91,8 +93,8 @@ type ToolCall struct {
 	Waiting   bool   `json:"waiting,omitempty"`
 }
 
-// AnswerData is an answer's data: the call ID it answers, the part of the answer's text it adds, how many bytes of the
-// answer are still to come, and the call's state and detail once they are known, "" on a later part.
+// AnswerData is an answer's data: the call ID it answers, the text of the answer with how many characters were left out
+// of it, and the call's state and detail.
 type AnswerData struct {
 	ID        string `json:"id"`
 	State     string `json:"state,omitempty"`
@@ -101,11 +103,9 @@ type AnswerData struct {
 	OutputCut int    `json:"output_cut,omitempty"`
 }
 
-// Answer sets c's answer from a: it adds a's part to the output and ends the wait, and takes a's state and detail when
-// it has them.
+// Answer sets c's answer from a and ends the wait.
 func (c *ToolCall) Answer(a AnswerData) {
-	c.Output += a.Output
-	c.OutputCut = a.OutputCut
+	c.Output, c.OutputCut = a.Output, a.OutputCut
 	c.Waiting = false
 	if a.State != "" {
 		c.State = a.State

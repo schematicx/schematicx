@@ -35,8 +35,7 @@ const (
 	Tools
 	// End is the turn's result text.
 	End
-	// Answer is the answer, or the next part of it, of the one call in Tools, given before by a Tools output with the
-	// same call ID.
+	// Answer is the answer of the one call in Tools, given before by a Tools output with the same call ID.
 	Answer
 )
 
@@ -56,9 +55,8 @@ type Output struct {
 }
 
 // ToolCall is one tool call: its ID in the program's stream, the tool, what it was called on, the first line of its
-// result and its state, and its Input, kept to MaxToolText bytes with how many bytes past it were cut. Output is the
-// text of its answer, or of a part of it, at most MaxToolText bytes, and OutputCut how many bytes of the answer follow
-// in the Answer outputs after this one. Waiting is set on a call given before its answer came.
+// result and its state, its Input and the text of its answer, Output, each kept as by kept with how many characters
+// were left out. Waiting is set on a call given before its answer came.
 type ToolCall struct {
 	ID        string
 	Name      string
@@ -72,9 +70,8 @@ type ToolCall struct {
 	Waiting   bool
 }
 
-// MaxToolText is how many bytes of a tool call's input are kept, and how many bytes of its answer one output holds, so
-// that a report stays well under the runner's body limit.
-const MaxToolText = 1 << 20
+// MaxToolText is how many bytes of a tool call's input, and of its answer, are kept: the first and the last half.
+const MaxToolText = 64 << 10
 
 // NoAnswer is the detail of a tool call that was still waiting for its answer when the program's output ended.
 const NoAnswer = "no answer: the program ended first"
@@ -83,32 +80,29 @@ const NoAnswer = "no answer: the program ended first"
 // text was not kept.
 var AnswerOverLineLimit = fmt.Sprintf("answer not kept: its line was over the %d MiB limit", maxLineBytes>>20)
 
-// bounded is s kept to MaxToolText bytes, ending on a whole character, and how many bytes were cut.
-func bounded(s string) (string, int) {
+// kept is s when it is at most MaxToolText bytes, else its first and last MaxToolText/2 bytes, on whole characters,
+// with a line between them saying how many characters were left out; and that number.
+func kept(s string) (string, int) {
 	if len(s) <= MaxToolText {
 		return s, 0
 	}
-	end := MaxToolText
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
+	head := MaxToolText / 2
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
 	}
-	return s[:end], len(s) - end
+	tail := len(s) - MaxToolText/2
+	for tail < len(s) && !utf8.RuneStart(s[tail]) {
+		tail++
+	}
+	left := utf8.RuneCountInString(s[head:tail])
+	return s[:head] + LeftOut(left) + s[tail:], left
 }
 
-func (c *ToolCall) setInput(s string) { c.Input, c.InputCut = bounded(s) }
+// LeftOut is the line kept text holds where n characters were left out.
+func LeftOut(n int) string { return fmt.Sprintf("\n[… %d characters left out …]\n", n) }
 
-// answer sets c's Output to the first part of text and returns the Answer outputs, read at at, of the parts after it.
-func (c *ToolCall) answer(text string, at time.Time) []Output {
-	c.Output, c.OutputCut = bounded(text)
-	var parts []Output
-	for rest := text[len(c.Output):]; rest != ""; {
-		part := ToolCall{ID: c.ID}
-		part.Output, part.OutputCut = bounded(rest)
-		rest = rest[len(part.Output):]
-		parts = append(parts, Output{Kind: Answer, Tools: []ToolCall{part}, At: at})
-	}
-	return parts
-}
+func (c *ToolCall) setInput(s string)  { c.Input, c.InputCut = kept(s) }
+func (c *ToolCall) setAnswer(s string) { c.Output, c.OutputCut = kept(s) }
 
 // Parser reads an agent program's output stream, one line at a time, into outputs and the turn's result.
 type Parser interface {

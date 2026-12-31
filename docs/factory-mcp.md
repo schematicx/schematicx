@@ -110,9 +110,10 @@ the same way.
 Two more inputs, both optional and not together, read the run's steps: the entries its chat shows, each with its `id`,
 `kind`, `at` and `data` (a message's text, a tools entry's calls, a report, a question, a reply, an event, the end).
 A call has `name`, `arg`, `detail` and `state` as the chat shows them, and `id`, its id in the program's stream;
-`input`, what it was called with, kept to 1 MiB with `input_cut` the bytes left out; `output`, the text of its answer,
-kept whole; and `waiting` while its answer has not come, as for a command that still runs. A call whose answer is more
-than 1 MiB is stored in parts, and `output_cut` is the bytes still to come. A call the program never answered before it
+`input`, what it was called with; `output`, the text of its answer; and `waiting` while its answer has not come, as
+for a command that still runs. Of an input and of an answer at most 64 KiB is stored: a longer one keeps its first and
+its last 32 KiB with a line `[… N characters left out …]` between them, and `input_cut` or `output_cut` is that N.
+A call the program never answered before it
 ended is `failed` with the detail `no answer: the program ended first`; one whose answer came on a line over 10 MiB has
 the detail `answer not kept: its line was over the 10 MiB limit` and no `output`. These limits are the store's; the
 cuts below are only of a page.

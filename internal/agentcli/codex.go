@@ -115,7 +115,6 @@ func (p *CodexParser) started(item codexItem, at time.Time) []Output {
 		return nil
 	}
 	p.waiting = append(p.waiting, item.ID)
-	// The page shows the call's state as it starts; its answer sets the state it ends in.
 	call.State, call.Waiting = ToolOK, true
 	return []Output{{Kind: Tools, Tools: []ToolCall{call}, At: at}}
 }
@@ -147,8 +146,8 @@ func (p *CodexParser) completed(item codexItem, at time.Time) []Output {
 	if item.Status == "failed" || item.Error != nil || (item.ExitCode != nil && *item.ExitCode != 0) {
 		call.State = ToolFailed
 	}
-	parts := call.answer(codexAnswer(item), at)
-	return append([]Output{{Kind: kind, Tools: []ToolCall{call}, At: at}}, parts...)
+	call.setAnswer(codexAnswer(item))
+	return []Output{{Kind: kind, Tools: []ToolCall{call}, At: at}}
 }
 
 // codexCall is the tool call of an MCP tool call or shell command item, without its answer.

@@ -46,9 +46,7 @@ answer. It uses encoding/json's default shape, keyed by the Go field names of `r
 requests and action answers in this shape. Renaming one of those fields changes the protocol.
 
 The meaning of each call is that of the matching `runner.Jobs` method. Reports of a job are numbered from 1, and the
-last one carries the turn's end. The outputs of one line of the program's output go in as many reports, in order, as
-keep each to 2 MiB of text, so a long answer, which comes as `Answer` outputs of at most 1 MiB, stays under the body
-limit. A report the engine stored before answers `"stored": false, "expected": 0`, which
+last one carries the turn's end. A report the engine stored before answers `"stored": false, "expected": 0`, which
 confirms it. A report that comes too early answers the number the job waits for. The runner sends again from that
 number.
 

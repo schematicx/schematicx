@@ -77,10 +77,10 @@ func TestCodexParser_GivesTheEntriesOfEachLine(t *testing.T) {
 			}}}},
 		},
 		{
-			name:  "a started tool call is a tool step before it completes",
+			name:  "a started tool call is a running tool step before it completes",
 			lines: []string{mcpToolCallStarted("read_pr", `{"number":12}`)},
 			want: []parsedEntry{{Kind: "tools", Data: factory.ToolsData{Tools: []factory.ToolCall{
-				{Name: "read_pr", Arg: `{"number":12}`, State: "ok"},
+				{Name: "read_pr", Arg: `{"number":12}`, State: "running"},
 			}}}},
 		},
 		{
