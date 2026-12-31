@@ -40,7 +40,7 @@ func (g *headGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(readPRDiff))
 	case path == "/graphql":
 		_, _ = w.Write([]byte(reviewThreadsAnswer()))
-	case path == "/repos/acme/widgets/pulls/12/reviews":
+	case path == "/repos/acme/widgets/pulls/12/reviews", path == "/repos/acme/widgets/issues/12/comments":
 		_, _ = w.Write([]byte(`[]`))
 	case strings.HasPrefix(path, "/repos/acme/widgets/git/commits/"):
 		tree, ok := g.trees[strings.TrimPrefix(path, "/repos/acme/widgets/git/commits/")]
