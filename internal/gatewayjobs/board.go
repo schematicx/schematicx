@@ -504,6 +504,26 @@ func (b *Board) answer(board string, id int64, a Answer) (bool, error) {
 	return true, nil
 }
 
+// errGatewayReplaced is the error of a job whose gateway was replaced by another before it answered.
+var errGatewayReplaced = errors.New("the gateway took the job but did not answer it before another took its place")
+
+// loseTaken ends every job taken and not yet answered, as the gateway that took them is gone and answers none of them:
+// whether it carried them out is unknown, so they are not handed out again.
+func (b *Board) loseTaken() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	for id, j := range b.live {
+		if j.taken {
+			j.ended <- result{err: errGatewayReplaced}
+			delete(b.live, id)
+		}
+	}
+	b.wake()
+}
+
 // isClosed reports whether Close was called.
 func (b *Board) isClosed() bool {
 	b.mu.Lock()

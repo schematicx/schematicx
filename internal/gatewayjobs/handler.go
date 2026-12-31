@@ -129,9 +129,9 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// take holds a take for up to HoldFor and answers the job the board gives, or 204 when none came. The hold does not end
-// with the request's context, so a server that ends its requests' contexts at shutdown cannot answer takes at once,
-// over and over, while the engine still waits for its last calls. Board.Close ends it.
+// take holds a take for up to HoldFor and answers the job the board gives, or 204 when none came. The hold ends
+// with the request's context, so a gateway that is gone takes no job: serve it with contexts that do not end at the
+// server's shutdown, or takes are answered at once, over and over. Board.Close ends it too.
 func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
 	var body TakeBody
 	if !decode(w, r, maxTakeBody, &body) {
@@ -141,7 +141,7 @@ func (h *Handler) take(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid body: no session or a take numbered below 1")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), h.holdFor())
+	ctx, cancel := context.WithTimeout(r.Context(), h.holdFor())
 	defer cancel()
 	unannounced := func() bool { return h.OnSettings != nil && !h.announced.Load() }
 	j, got := h.takes.serve(ctx, body, h.board, unannounced)
@@ -247,8 +247,12 @@ func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board, u
 		return Job{}, takeNothing
 	}
 	defer func() { <-s.turn }()
+	before := s.session
 	if refused, ok := s.admit(body.Session, body.Take); !ok {
 		return Job{}, refused
+	}
+	if before != "" && before != s.session {
+		board.loseTaken()
 	}
 	if unannounced() {
 		return Job{}, takeUnannounced
@@ -261,6 +265,9 @@ func (s *takeSequence) serve(ctx context.Context, body TakeBody, board *Board, u
 		return j, takeGiven
 	}
 	for {
+		if ctx.Err() != nil {
+			return Job{}, takeNothing
+		}
 		j, changed, ok := board.next()
 		if ok {
 			s.given, s.job = body.Take, j.ID

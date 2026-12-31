@@ -408,13 +408,16 @@ func TestHandler_ListsNoRunRefsToAFetch(t *testing.T) {
 	}
 }
 
-func TestDropRunRefs_RemovesTheRunRefsAnEarlierStartLeft(t *testing.T) {
+func TestDropRunRefs_RemovesTheRefsOfARunThatEnded(t *testing.T) {
 	t.Parallel()
 
-	// Given a copy with a commit run 1 handed in
+	// Given a copy with a commit run 1 handed in before it ended
 	gh, work := newGitHub(t)
 	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
 	handIn(t, g, work, url, 1, commit(t, work, "work"))
+	if err := g.EndRun(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
 
 	// When the gateway starts again on the same copies and drops the run refs
 	again := newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
@@ -448,5 +451,32 @@ func TestHandler_RefusesAHandInOfARunWithNoRepo(t *testing.T) {
 	}
 	if _, err := gitTry(t, copyOf(copies), "rev-parse", "--verify", "--quiet", "refs/runs/7/turn-1"); err == nil {
 		t.Error("the copy has refs/runs/7/turn-1, want no such ref")
+	}
+}
+
+func TestDropRunRefs_KeepsTheCommitARunningRunHandedInForItsPushAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	// Given a commit run 1 handed in, and a gateway started again on the same copies that dropped the run refs
+	gh, work := newGitHub(t)
+	g, copies, url := localGateway(t, gh, gateway.CopiesConfig{})
+	sha := commit(t, work, "work")
+	handIn(t, g, work, url, 1, sha)
+	again := newGateway(t, gateway.CopiesConfig{Dir: copies, URL: func(string) string { return gh.path(repo) }})
+	if err := again.DropRunRefs(t.Context()); err != nil {
+		t.Fatalf("DropRunRefs() = %v", err)
+	}
+
+	// When the engine, which went on meanwhile, renews the run's grant and asks for the push
+	grant := factory.RunGrant{RunID: 1, Repo: repo, Branch: branch, Tools: []string{"open_pr", "push_branch"}}
+	if err := again.RenewRun(t.Context(), grant); err != nil {
+		t.Fatal(err)
+	}
+	err := again.Push(t.Context(), repo, 1, ref, branch, sha)
+
+	// Then the commit is on GitHub's branch
+	got := strings.TrimSpace(gitIn(t, gh.path(repo), "for-each-ref", "--format=%(objectname)", "refs/heads/"+branch))
+	if err != nil || got != sha {
+		t.Errorf("Push = %v with GitHub's branch at %q, want nil and %s", err, got, sha)
 	}
 }

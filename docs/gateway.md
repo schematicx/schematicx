@@ -38,7 +38,7 @@ identities:
 - `identities` are the GitHub identities stations may post as, as in [engine.md](engine.md#identities), in the order
   their reviewers are listed. A key comes only from an environment variable: an identity with `token_command` is
   refused, naming it. `schematicx check --home <home> --gateway <dir>` checks a definition's names against them,
-  and that the gateway serves each repo of `config.yaml`.
+  and that the gateway serves each repo of `config.yaml`; a home without `config.yaml` is then an error.
 
 An unknown key, a missing `engine`, no repo, or an identity with `token_command` exits 2 naming what is wrong. A folder
 without `gateway.yaml` exits 1 naming the file.
@@ -63,6 +63,12 @@ The gateway never waits for a call from the engine: it takes the engine's jobs f
 `PUT /gateway-jobs/v1/settings`: its identities' names, in the order `gateway.yaml` writes them, `may_merge` and
 `repos`. An engine answers a take 428 until it has them, so after the engine starts again the gateway announces them
 once more before it goes on taking. While the engine cannot be reached, the gateway tries again, waiting up to 5 s.
+
+A gateway that starts again takes the place of the one before it. The jobs that one took and never answered fail at the
+engine with an unknown outcome and are not handed out again, and what a run whose grant goes on had handed in stays in the
+copies for its push. The engine names the login it first heard for an identity with each call as that identity, so a
+gateway started again with a token of another login refuses it as [engine.md](engine.md#identities) says. To let an
+identity post as another login, stop both the engine and the gateway before starting them again.
 
 The gateway refuses the merge of a pull request in a repo `may_merge` does not list before anything reaches GitHub,
 with an error the engine reads as `*gateway.MergeNotAllowedError`.
@@ -93,3 +99,8 @@ and lets the other calls it took end for up to 30 s, still carrying out the engi
 its answer. Then it takes no more jobs, and those under way have up to 30 s to end, so a write GitHub is handling gives its
 own answer; one still going then is ended, and the engine is told that its outcome is unknown. A job it did not take stays
 on the engine's board for the gateway's next start.
+
+When the engine refuses the key, the gateway exits 1 naming the variable, after the jobs under way had the same 30 s.
+
+An engine that stops while its gateway is away waits up to 35 s for it to answer the last calls, such as the end of a
+run's grant, and then exits without their answers.

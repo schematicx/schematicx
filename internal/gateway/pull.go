@@ -40,7 +40,7 @@ const jobTimeLimit = 10 * time.Minute
 // again: its kept answer is sent instead, until the board has stored one, after which no take gives the job. A job is
 // known by its board and id, as an engine started again numbers the jobs of its new board from 1, and the kept answers
 // of an earlier board are dropped once a job of a new one comes, as no caller waits for them. Pull returns once every
-// answer is handed in. Before its first take it announces the gateway's settings: its identities' names, may_merge and
+// answer is handed in; a refused take ends the jobs under way as the end of ctx does. Before its first take it announces the gateway's settings: its identities' names, may_merge and
 // repos. Its error is the announcement or a take taker refused.
 func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 	if err := taker.Announce(ctx, s.announced); err != nil {
@@ -49,6 +49,8 @@ func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 		}
 		return fmt.Errorf("announce the gateway's settings to the engine: %w", err)
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	jobsCtx, endJobs := context.WithCancel(context.WithoutCancel(ctx))
 	defer endJobs()
 	defer context.AfterFunc(ctx, func() {
@@ -64,6 +66,8 @@ func (s *Server) Pull(ctx context.Context, taker JobTaker) error {
 	for ctx.Err() == nil {
 		job, ok, err := taker.Take(ctx)
 		if err != nil {
+			// Before the deferred wait for the jobs, which their grace then bounds.
+			stop()
 			return fmt.Errorf("take the engine's gateway jobs: %w", err)
 		}
 		if !ok {

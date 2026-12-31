@@ -577,3 +577,45 @@ func TestPull_CarriesOutTheJobsOfTwoBoardsThatShareAnIDEachOnce(t *testing.T) {
 		t.Errorf("GitHub got no comment on issue 6, %d in all; want 2 in all", posted.Load())
 	}
 }
+
+// refusedAfterOne gives one job, and refuses the next take once refuse is closed.
+type refusedAfterOne struct {
+	givingOne
+	refuse <-chan struct{}
+}
+
+func (r *refusedAfterOne) Take(ctx context.Context) (gatewayjobs.Job, bool, error) {
+	if r.given.CompareAndSwap(false, true) {
+		return r.job, true, nil
+	}
+	select {
+	case <-r.refuse:
+		return gatewayjobs.Job{}, false, gatewayjobs.ErrWrongKey
+	case <-ctx.Done():
+		return gatewayjobs.Job{}, false, nil
+	}
+}
+
+func TestPull_EndsTheJobsUnderWayAndReturnsWhenATakeIsRefused(t *testing.T) {
+	// Given a gateway carrying out a job at a GitHub that never answers
+	standin, arrived, _ := stalling(t)
+	gw := newPullServer(t, standin)
+	taker := &refusedAfterOne{refuse: arrived, givingOne: givingOne{
+		job:     gateway.EngineJob(gw, 1, http.MethodGet, "/gateway/v1/repos/acme/widgets/pulls/5"),
+		answers: make(chan gatewayjobs.Answer, 1),
+	}}
+	pulled := make(chan error, 1)
+
+	// When the engine refuses its next take for the key
+	go func() { pulled <- gw.Pull(t.Context(), taker) }()
+
+	// Then Pull returns the refusal without waiting for GitHub
+	select {
+	case err := <-pulled:
+		if !errors.Is(err, gatewayjobs.ErrWrongKey) {
+			t.Errorf("Pull = %v, want gatewayjobs.ErrWrongKey", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Pull had not returned 5s after the refused take")
+	}
+}

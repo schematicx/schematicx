@@ -201,7 +201,7 @@ func (s *Server) Client(jobs http.RoundTripper) *Client {
 // NewClient is the engine's client of a gateway whose jobs carry key, as Settings' EngineKey names it, putting each call
 // on jobs.
 func NewClient(key string, jobs http.RoundTripper) *Client {
-	return &Client{key: key, jobs: jobs}
+	return &Client{key: key, jobs: jobs, logins: &identityLogins{}}
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
@@ -280,6 +280,9 @@ func (s *Server) serveLetIn(w http.ResponseWriter, r *http.Request) {
 				"reason", "unknown identity", "identity", name)
 			s.writeError(w, errorWire{Kind: kindUnknownIdentity, Identity: name})
 			return
+		}
+		if login := r.Header.Get(identityLoginHeader); login != "" {
+			client.PinIdentityLogin(login)
 		}
 		r = r.WithContext(context.WithValue(r.Context(), identityClientKey{}, client))
 	}

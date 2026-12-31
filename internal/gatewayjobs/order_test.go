@@ -428,3 +428,30 @@ func TestBoard_LetsARunsActionsInAgainAfterARenewalThatFollowsTheEndOfEveryRun(t
 		t.Errorf("took %v and the action got %+v, want [/end-all /renew /action] and its answer", took, r)
 	}
 }
+
+func TestBoard_HandsOutARunsEndToANewGatewayAfterTheOneBeforeItTookAnActionAndNeverAnswered(t *testing.T) {
+	// Given an action of run 6 taken by a gateway that is gone since, and the run's end waiting for its answer
+	board, server := served(t, 50*time.Millisecond)
+	gw := gatewayOf(t, server)
+	action := onBoard(t, board, [2]string{gatewayjobs.InRun(6), "/action"})[0]
+	if _, ok := gw.take(); !ok {
+		t.Fatal("take 1 got no job")
+	}
+	onBoard(t, board, [2]string{gatewayjobs.EndOf(6), "/end"})
+
+	// When another gateway takes
+	status, data := gw.post("take", []byte(`{"session":"another-gateway","take":1}`))
+
+	// Then it gets the end, and the action's caller hears that it was taken and not answered
+	if status != http.StatusOK || !strings.Contains(string(data), `"/end"`) {
+		t.Errorf("take = %d %s, want 200 with the end", status, data)
+	}
+	select {
+	case got := <-action:
+		if got.err == nil || errors.Is(got.err, gatewayjobs.ErrNotSent) {
+			t.Errorf("the action's caller got %+v, want an error that does not say it was not sent", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the action's caller still waits")
+	}
+}

@@ -52,6 +52,9 @@ func loadCheckSettings(flagHome, gatewayFolder string) (checkSettings, error) {
 	}
 	cfg, err := config.Load(filepath.Join(home, "config.yaml"))
 	if errors.Is(err, fs.ErrNotExist) {
+		if gatewayFolder != "" {
+			return settings, fmt.Errorf("--gateway is checked against the home's config.yaml: %w", err)
+		}
 		return settings, nil
 	}
 	if err != nil {

@@ -457,3 +457,38 @@ func TestTaker_TakeWithAWrongKeyIsAnErrorWrappingErrWrongKey(t *testing.T) {
 		t.Errorf("Take = %v, %v; want gatewayjobs.ErrWrongKey", ok, err)
 	}
 }
+
+func TestHandler_LeavesAJobOnTheBoardWhenTheHeldTakesGatewayIsGone(t *testing.T) {
+	// Given a take held open for up to 10 s, whose gateway then goes away
+	board, server := served(t, 10*time.Second)
+	foundNone := gatewayjobs.FoundNone(board)
+	ctx, gone := context.WithCancel(t.Context())
+	first := takerOf(server, server.URL)
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		_, _, _ = first.Take(ctx)
+	}()
+	<-foundNone
+	gone()
+	<-left
+
+	// When another gateway takes, and the engine then sends a request
+	foundNone = gatewayjobs.FoundNone(board)
+	took := make(chan gatewayjobs.Job, 1)
+	go func() {
+		j, _, _ := takerOf(server, server.URL).Take(t.Context())
+		took <- j
+	}()
+	select {
+	case <-foundNone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the take of the gateway that is gone was still held 5s later")
+	}
+	send(t.Context(), board, http.MethodGet, "/gateway/v1/login", "")
+
+	// Then the second gateway gets it
+	if j := <-took; j.Path != "/gateway/v1/login" {
+		t.Errorf("the second gateway took %+v, want the request", j)
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -51,6 +52,9 @@ type startOptions struct {
 	gitHubGitURL func(repo config.Repo) string
 	// engineOnly starts no runner of the program's own and takes the runner API's key from runnerKeyEnv.
 	engineOnly bool
+	// gatewayWait bounds, at the stop of an engine alone, the wait for its gateway to answer the last calls; zero means
+	// as long as the calls the engine took and then one request to GitHub may take.
+	gatewayWait time.Duration
 	// gatewayListener wraps the handler of the gateway's listener; nil serves the gateway as it is.
 	gatewayListener func(http.Handler) http.Handler
 	// jobLease is how long the local runner holds a job it took or extended; zero means engine.DefaultJobLease.
@@ -931,6 +935,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	// before its runs are left to their runners: a finish, a question or a GitHub post an agent handed in is carried
 	// out first.
 	engine.StopStarting()
+	if opts.engineOnly {
+		// A gateway that is away answers no job, and the end of a run's grant waits for its answer without a limit.
+		away := time.AfterFunc(cmp.Or(opts.gatewayWait, gatewayDrain+shutdownTimeout), stopPulling)
+		defer away.Stop()
+	}
 	drainCtx, drained := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	gate.Close(drainCtx)
 	drained()

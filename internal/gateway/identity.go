@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/config"
@@ -20,6 +21,38 @@ import (
 // identityHeader names the config.yaml identity whose token the gateway calls GitHub with; without it, the main token.
 // A request never carries a token: the gateway reads each one itself.
 const identityHeader = "Schematicx-Identity"
+
+// identityLoginHeader names the login the client first heard for the identity, so that a gateway started again meanwhile
+// refuses the identity's token when it now belongs to another login.
+const identityLoginHeader = "Schematicx-Identity-Login"
+
+// identityLogins are the first login heard for each identity.
+type identityLogins struct {
+	mu     sync.Mutex
+	byName map[string]string
+}
+
+func (l *identityLogins) of(identity string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.byName[identity]
+}
+
+// keep keeps login as identity's when it is the first one heard for it.
+func (l *identityLogins) keep(identity, login string) {
+	if identity == "" || login == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.byName[identity] != "" {
+		return
+	}
+	if l.byName == nil {
+		l.byName = map[string]string{}
+	}
+	l.byName[identity] = login
+}
 
 type identityClientKey struct{}
 
@@ -178,6 +211,7 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 	if err := c.send(ctx, http.MethodGet, "/gateway/v1/login", nil, &wire); err != nil {
 		return "", fmt.Errorf("read the token's login: %w", err)
 	}
+	c.logins.keep(c.identity, wire.Login)
 	return wire.Login, nil
 }
 
@@ -204,6 +238,7 @@ func (c *Client) readLogin(ctx context.Context, method, action string) string {
 	if err := c.send(ctx, method, action, nil, &wire); err != nil {
 		return ""
 	}
+	c.logins.keep(c.identity, wire.Login)
 	return wire.Login
 }
 

@@ -551,3 +551,39 @@ func TestGateway_WithMainEnvUnsetAsksGHForNoTokenAndNamesTheVariable(t *testing.
 		t.Errorf("GitHub got %d requests, want none", n)
 	}
 }
+
+func TestGateway_StartedAgainRefusesAnIdentitysTokenOfAnotherLoginThanTheEngineHeardFirst(t *testing.T) {
+	// Given an engine that heard altair's login from a gateway, and that gateway's replacement, whose token for altair
+	// belongs to vega-bot
+	standIn := newLoginStandIn(t, map[string]string{"main": "main-bot", "first": "altair-bot", "second": "vega-bot"})
+	newWith := func(token string) *gateway.Server {
+		server, err := gateway.New(gateway.Tokens{GitHubURL: standIn.URL, Main: staticTokenSource("main")},
+			gateway.Settings{
+				Identities: map[string]config.Identity{"altair": {TokenCommand: tokenCommand(t, token)}}, EngineKey: "k",
+			}, noCopies(t), slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server
+	}
+	first := newWith("first")
+	engine, served, _ := jobBoard(t, first)
+	stopFirst := pull(t, first, takerAt(served, served.URL))
+	if login := engine.As("altair").IdentityLogin(t.Context()); login != "altair-bot" {
+		t.Fatalf("IdentityLogin = %q, want altair-bot", login)
+	}
+	stopFirst()
+	pull(t, newWith("second"), takerAt(served, served.URL))
+
+	// When the engine comments as altair
+	err := engine.As("altair").CreateComment(t.Context(), "acme/widgets", 5, "hi")
+
+	// Then it is refused naming both logins, and nothing is posted
+	var changed *github.AccountChangedError
+	if !errors.As(err, &changed) || changed.Login != "altair-bot" || changed.Other != "vega-bot" {
+		t.Errorf("CreateComment = %v, want an AccountChangedError from altair-bot to vega-bot", err)
+	}
+	if posted := standIn.commentTokens(); len(posted) != 0 {
+		t.Errorf("comments posted with %v, want none", posted)
+	}
+}

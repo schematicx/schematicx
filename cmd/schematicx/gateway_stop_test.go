@@ -8,10 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gatewayjobs"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -179,5 +182,51 @@ func TestEngineStart_AnswersItsAppNotTakenAtOnceWhileNoGatewayAnnouncedItself(t 
 	// Then it answers 503 saying what it waits for
 	if status != http.StatusServiceUnavailable || !strings.Contains(body, "schematicx gateway start") {
 		t.Errorf("GET / = %d %q, want 503 naming schematicx gateway start", status, body)
+	}
+}
+
+func TestEngineStart_StopsWhileTheEndOfARunsGrantWaitsForAGatewayThatIsAway(t *testing.T) {
+	// Given an engine whose runner ran M-1's agent, a gateway and a runner that then went away, and the end of the run's
+	// grant, sent once its job's lease ran out, that the next gateway took and never answers
+	_, clone, _, opts := runHome(t)
+	started := filepath.Join(t.TempDir(), "started")
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+"[ \"$2\" = ok ] && exit 0\ntouch '"+started+"'\nexec sleep 300")
+	t.Setenv(runnerKeyEnv, "the-runners-key")
+	opts.engineOnly, opts.jobLease, opts.gatewayWait = true, 2*time.Second, 100*time.Millisecond
+	engine, stopEngine := startWithOptions(t, opts)
+	gw, stopGateway := startGatewayWith(t, gatewayOptions{
+		dir: gatewayFolder(t, engine, ""), gitHubURL: opts.github.GitHubURL,
+		gitHubGitURL: func(repo config.Repo) string { return homeOrigins(t, opts.home)[strings.ToLower(repo.GitHub)] },
+	}, slog.New(slog.DiscardHandler))
+	waitForApp(t, engine)
+	dir := t.TempDir()
+	placeClone(t, gitOutput(t, clone, "remote", "get-url", "origin"), dir)
+	stopRunner := startRunner(t, "--dir", dir, "--gateway", gw, "--name", "laptop")
+	waitForFile(t, started)
+	stopGateway()
+	stopRunner()
+	next := &gatewayjobs.Taker{BaseURL: engine, Key: "the-runners-key"}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	for order := ""; !strings.HasPrefix(order, "end "); {
+		job, ok, err := next.Take(ctx)
+		if err != nil || !ok {
+			t.Fatalf("Take = %v, %v before the end of the run's grant came", ok, err)
+		}
+		order = job.Header.Get(gatewayjobs.OrderHeader)
+	}
+
+	// When the engine is stopped
+	stopped := make(chan startResult, 1)
+	go func() { stopped <- stopEngine() }()
+
+	// Then it exits 0 by itself
+	select {
+	case result := <-stopped:
+		if result.code != 0 {
+			t.Errorf("engine start = %d, stderr %q; want 0", result.code, result.stderr)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the engine still runs 20s after its stop")
 	}
 }

@@ -72,6 +72,16 @@ func (e *AccountChangedError) Error() string {
 		e.Identity, e.Other)
 }
 
+// PinIdentityLogin makes login the identity's first login when none was read yet, so a token of another login is
+// refused with an *AccountChangedError.
+func (c *Client) PinIdentityLogin(login string) {
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	if c.identityLogin == "" {
+		c.identityLogin = login
+	}
+}
+
 // IdentityLogin is the identity's login, the first one read for it, which stays the same while the factory runs; ""
 // while none could be read yet, and then it is read again. Without Identity it is the token's login, read from GitHub
 // again when the kept read named none.

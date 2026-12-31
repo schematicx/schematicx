@@ -981,3 +981,20 @@ func TestStart_StartsWorkOnAPersonsLabelOnceAnIdentitysLoginReadLaterIsDistinct(
 		t.Errorf("writes to GitHub = %q, want #7's labels written", result.writes)
 	}
 }
+
+func TestCheck_WithAGatewaysFolderAndAHomeWithoutConfigNamesTheMissingFile(t *testing.T) {
+	// Given a home without config.yaml, a gateway's folder, and a valid definition
+	home := t.TempDir()
+	gatewayDir := gatewayFolder(t, "http://engine.internal:7243", "")
+	dir := t.TempDir()
+	writeFile(t, dir, "factories/minimal/factory.yaml", "name: Minimal\nletter: M\ncolor: red\n")
+	writeFile(t, dir, "factories/minimal/stations/review.md", "---\nstarts_on: { label: ready }\nnext: end\n---\nR.\n")
+
+	// When checking it with the home and the gateway's folder
+	code, stdout, stderr := runCommand("check", "--home", home, "--gateway", gatewayDir, dir)
+
+	// Then it exits 1 naming the home's config.yaml
+	if code != 1 || stdout != "" || !strings.Contains(stderr, filepath.Join(home, "config.yaml")) {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming the missing config.yaml", code, stdout, stderr)
+	}
+}
