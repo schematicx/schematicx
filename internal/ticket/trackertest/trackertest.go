@@ -3,6 +3,7 @@ package trackertest
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -27,6 +28,34 @@ type Harness struct {
 	// Comments answers the comments the ticket with key got, oldest first, each as the tracker keeps it; nil for a
 	// tracker that cannot comment.
 	Comments func(key string) []string
+	// Unsupported are the operations the tracker answers ticket.ErrUnsupported to; every other one must work.
+	Unsupported []Operation
+}
+
+// Operation is something a tracker may lack.
+type Operation string
+
+// The operations a tracker may lack.
+const (
+	PutInProgress Operation = "put a ticket in progress"
+	SetState      Operation = "SetState to done and to do"
+	SetInProgress Operation = "SetState in progress"
+	SubTasks      Operation = "SubTasks"
+	CreateSubTask Operation = "CreateSubTask"
+	Blockers      Operation = "Blockers"
+	AddLabel      Operation = "AddLabel"
+	List          Operation = "List"
+	Comment       Operation = "Comment"
+)
+
+// lacks reports whether h's tracker lacks op, and ends the test when err, op's answer, says otherwise than Unsupported.
+func (h Harness) lacks(t *testing.T, op Operation, err error) bool {
+	t.Helper()
+	declared := slices.Contains(h.Unsupported, op)
+	if got := errors.Is(err, ticket.ErrUnsupported); got != declared {
+		t.Fatalf("%s = %v, want an error wrapping ticket.ErrUnsupported: %t", op, err, declared)
+	}
+	return declared
 }
 
 var created = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -110,11 +139,11 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		h := newTracker(t)
 		inProgress := sample(h, 6, factory.InProgress, "factory:g")
 		err := h.Put(inProgress, nil)
-		if errors.Is(err, ticket.ErrUnsupported) {
+		if h.lacks(t, PutInProgress, err) {
 			return
 		}
 		if err != nil {
-			t.Fatalf("Put in progress = %v, want nil or an error wrapping ticket.ErrUnsupported", err)
+			t.Fatalf("Put in progress = %v, want nil", err)
 		}
 
 		// When reading #6
@@ -142,7 +171,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			{State: factory.ToDo},
 		} {
 			err := h.Tracker.SetState(t.Context(), tk.Key, change)
-			if unsupported(err) {
+			if h.lacks(t, SetState, err) {
 				return
 			}
 			if err != nil {
@@ -169,11 +198,11 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 		// When setting it in progress, moved to station build
 		err := h.Tracker.SetState(t.Context(), tk.Key, ticket.StateChange{State: factory.InProgress, Factory: "g", To: "build"})
-		if errors.Is(err, ticket.ErrUnsupported) {
+		if h.lacks(t, SetInProgress, err) {
 			return
 		}
 		if err != nil {
-			t.Fatalf("SetState in progress = %v, want nil or an error wrapping ticket.ErrUnsupported", err)
+			t.Fatalf("SetState in progress = %v, want nil", err)
 		}
 
 		// Then it reads in progress, or to do for a tracker that shows in progress by the station alone
@@ -194,7 +223,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 		// When listing its sub-tasks
 		got, err := h.Tracker.SubTasks(t.Context(), tk.Key)
-		if unsupported(err) {
+		if h.lacks(t, SubTasks, err) {
 			return
 		}
 		if err != nil {
@@ -216,15 +245,15 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		// When creating two sub-tasks of it, the second blocked by the first
 		first, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
 			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none.\n"})
-		if errors.Is(err, ticket.ErrUnsupported) {
+		if h.lacks(t, CreateSubTask, err) {
 			subs, err := h.Tracker.SubTasks(t.Context(), parent.Key)
-			if !unsupported(err) && (err != nil || len(subs) != 0) {
+			if !h.lacks(t, SubTasks, err) && (err != nil || len(subs) != 0) {
 				t.Errorf("SubTasks after an unsupported create = %v, %v; want none", subs, err)
 			}
 			return
 		}
 		if err != nil {
-			t.Fatalf("CreateSubTask = %v, want nil or an error wrapping ticket.ErrUnsupported", err)
+			t.Fatalf("CreateSubTask = %v, want nil", err)
 		}
 		second, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
 			ticket.NewSubTask{Title: "Test the label", Text: "Test it.", BlockedBy: []string{first.Key}})
@@ -251,7 +280,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 		// And the second's blockers name the first, to do, unless the tracker cannot read blockers
 		blockers, err := h.Tracker.Blockers(t.Context(), second.Key)
-		if errors.Is(err, ticket.ErrUnsupported) {
+		if h.lacks(t, Blockers, err) {
 			return
 		}
 		if err != nil {
@@ -274,7 +303,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		// When adding done twice
 		for range 2 {
 			err := h.Tracker.AddLabel(t.Context(), key(h, 6), "done")
-			if unsupported(err) {
+			if h.lacks(t, AddLabel, err) {
 				return
 			}
 			if err != nil {
@@ -319,7 +348,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 				// When listing the repo's tickets with the query
 				got, err := h.Tracker.List(t.Context(), h.Repo, tt.query)
-				if unsupported(err) {
+				if h.lacks(t, List, err) {
 					return
 				}
 				if err != nil {
@@ -347,7 +376,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		// When commenting Markdown on it
 		markdown := "Skipped: **covered** by #9\n\n- one\n- two\n\n<!-- schematicx kind=skip ref=G-1 -->"
 		err := h.Tracker.Comment(t.Context(), tk.Key, markdown)
-		if unsupported(err) {
+		if h.lacks(t, Comment, err) {
 			return
 		}
 		if err != nil {
@@ -380,9 +409,6 @@ func key(h Harness, n int) string {
 	}
 	return h.Repo + "#" + strconv.Itoa(n)
 }
-
-// unsupported reports whether err wraps ticket.ErrUnsupported, which ends a test of a write the tracker cannot do.
-func unsupported(err error) bool { return errors.Is(err, ticket.ErrUnsupported) }
 
 func sample(h Harness, n int, state factory.State, labels ...string) factory.Ticket {
 	digit := strconv.Itoa(n)

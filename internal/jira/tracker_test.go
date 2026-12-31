@@ -49,6 +49,10 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 			Tracker: tracker,
 			Repo:    "ABC",
 			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
+			Unsupported: []trackertest.Operation{
+				trackertest.SetState, trackertest.SetInProgress, trackertest.SubTasks, trackertest.CreateSubTask,
+				trackertest.Blockers, trackertest.AddLabel, trackertest.List, trackertest.Comment,
+			},
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
 				var changes []jira.History
 				var labels []string
@@ -376,5 +380,32 @@ func TestTracker_ReadAnswersTheDescriptionAsMarkdown(t *testing.T) {
 	// Then its text is the description as Markdown
 	if want := "## Do\n\n- run `make check`"; got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestTracker_StartedByAnswersErrMovedOnForATicketThatMovedOrIsDone(t *testing.T) {
+	labels := []string{"factory:g", "ready"}
+	for _, tc := range []struct {
+		name string
+		now  factory.Ticket
+	}{
+		{"moved to XYZ-7", factory.Ticket{Key: "XYZ-7", State: factory.ToDo, Labels: labels}},
+		{"done", factory.Ticket{Key: "ABC-3", State: factory.Done, Labels: labels}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Given a ticket a search listed as ABC-3, to do, which Jira now answers for ABC-3 as tc.now
+			tracker, fake, _ := newTracker(t)
+			fake.mu.Lock()
+			fake.issues["ABC-3"] = wireIssue(t, tc.now)
+			fake.mu.Unlock()
+
+			// When reading who started ABC-3
+			_, err := tracker.StartedBy(t.Context(), "ABC-3")
+
+			// Then it answers that the ticket moved on
+			if !errors.Is(err, ticket.ErrMovedOn) {
+				t.Errorf("StartedBy = %v, want an error wrapping ticket.ErrMovedOn", err)
+			}
+		})
 	}
 }

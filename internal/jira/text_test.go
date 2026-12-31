@@ -50,6 +50,12 @@ func TestMarkdown_WritesEachNodeKindAsMarkdown(t *testing.T) {
 			want: "see [the docs](https://example.com/docs)",
 		},
 		{
+			name: "a link whose text has brackets and whose address a parenthesis and a space",
+			doc: `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[
+				{"type":"text","text":"[old] a\\b","marks":[{"type":"link","attrs":{"href":"https://example.com/a)b c"}}]}]}]}`,
+			want: `[\[old\] a\\b](https://example.com/a%29b%20c)`,
+		},
+		{
 			name: "inline code",
 			doc: `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[
 				{"type":"text","text":"run "},{"type":"text","text":"go test","marks":[{"type":"code"}]},
@@ -218,5 +224,18 @@ func TestMarkdown_KeepsADocumentItCannotReadAsItCame(t *testing.T) {
 	// Then the document is there as it came
 	if !strings.Contains(got, doc) {
 		t.Errorf("Markdown = %q, want it to hold %s", got, doc)
+	}
+}
+
+func TestMarkdown_KeepsANodeThatIsNoDocumentAsItCame(t *testing.T) {
+	// Given a description that is a text node alone
+	node := `{"type":"text","text":"Please add it."}`
+
+	// When converting it to Markdown
+	got := jira.Markdown(json.RawMessage(node))
+
+	// Then the node is there as it came
+	if !strings.Contains(got, node) {
+		t.Errorf("Markdown = %q, want it to hold %s", got, node)
 	}
 }

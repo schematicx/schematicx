@@ -204,7 +204,7 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 		return tracker
 	}
 	return ticket.Dispatch{Default: tracker, Routes: []ticket.Route{{
-		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(), cfg.Jira.Site),
+		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site),
 	}}}
 }
 
@@ -224,10 +224,11 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 		repoOf[p.Key] = servedRepoName(cfg, p.Repo)
 	}
 	return &workitem.Poller{
-		Tracker: jira.NewTracker(client.Jira(), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
+		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
 		Store: s, Definition: def, Repos: projects,
 		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
 		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
+		ListProblemOf: jiraListProblem,
 	}
 }
 
@@ -258,7 +259,7 @@ func pollJira(ctx context.Context, poller *workitem.Poller, client gateway.JiraC
 		if ctx.Err() != nil {
 			return
 		}
-		poller.NoteFailure(err)
+		poller.NoteFailure(&jiraAccountError{err: err})
 		logger.Error("read the Jira account of the gateway's access; Jira is not polled until it is known", "err", err)
 		timer := time.NewTimer(interval)
 		select {
@@ -977,7 +978,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	go func() {
 		defer close(jiraPolled)
 		if jiraPoller != nil {
-			pollJira(pollCtx, jiraPoller, throughGateway.Jira(), opts.pollInterval, logger)
+			pollJira(pollCtx, jiraPoller, throughGateway.Jira(cfg.Jira.Site), opts.pollInterval, logger)
 		}
 	}()
 	defer func() {

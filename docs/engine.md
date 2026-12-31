@@ -199,7 +199,9 @@ jira:
 ```
 
 - `site` (required) is the site's `https` address, without a path, query, fragment or user; `http` is taken only for
-  a loopback host. A trailing `/` is dropped.
+  a loopback host. A trailing `/` is dropped. The gateway's `gateway.yaml` must name the same site: it refuses a read
+  of another one, and the client shows that as a problem. A home remembers its Jira tickets by key and id, not by site,
+  so that a renamed site starts none of them again; use a new home for a different site.
 - `token_env` names the variable holding the Jira access, which only the gateway reads
   ([gateway.md](gateway.md#jira)); `JIRA_AUTHORIZATION` when left out. It may not start with `SCHEMATICX_`, and no
   MCP server may name it in its `env` or `token_env`. Nor may it be a variable a GitHub token is read from
@@ -219,10 +221,13 @@ project, not in Jira's done status category, becomes a work item of its project'
 added by a trusted account, as the ticket's history names who last added each; a label the ticket was created with
 counts as added by its creator. A label added by the account of the gateway's access never counts, as that is the
 factory's own. Until the gateway has read that account, Jira is not polled. A ticket that moves to another project
-keeps its one work item.
+keeps its one work item. Before a ticket starts it is read again: one that by then is done or has another key is left
+to a later poll.
 
 The engine polls Jira as it polls GitHub, about once a minute. Jira's search may not yet show a label just added, so a
-ticket can start one round later, about two minutes after it was labelled.
+ticket can start one round later, about two minutes after it was labelled. When Jira answers 429, no request is sent
+until its `Retry-After` has passed; a wait of more than a few seconds shows in the client. A project whose search Jira
+rejects shows there too, while the other projects are still polled.
 
 The Jira tracker only reads: writing to Jira (states, comments, labels, sub-tasks) answers `ErrUnsupported`, so a Jira
 ticket's status and labels stay as people set them. Jira's webhooks and Jira Data Center are not supported.

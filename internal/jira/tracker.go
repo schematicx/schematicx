@@ -79,7 +79,8 @@ func (tr Tracker) Read(ctx context.Context, key string) (factory.Ticket, error) 
 
 // StartedBy returns, per label the issue with key (ABC-12) has, the accountId of whoever last added it, or OwnAccount for
 // the account of the access that read the changelog. The labels it was created with, which Jira logs no change for, were
-// added by its creator.
+// added by its creator. For an issue that by now has another key or is done it answers an error wrapping
+// ticket.ErrMovedOn, since the search that listed it may be older than that.
 func (tr Tracker) StartedBy(ctx context.Context, key string) (map[string]string, error) {
 	if err := checkKey(key); err != nil {
 		return nil, err
@@ -88,6 +89,12 @@ func (tr Tracker) StartedBy(ctx context.Context, key string) (map[string]string,
 	issue, err := tr.api.GetIssue(ctx, key)
 	if err != nil {
 		return nil, err
+	}
+	if issue.Key != key {
+		return nil, fmt.Errorf("%s is now %s: %w", key, issue.Key, ticket.ErrMovedOn)
+	}
+	if state(issue.Fields.Status.StatusCategory.Key) == factory.Done {
+		return nil, fmt.Errorf("%s is done: %w", key, ticket.ErrMovedOn)
 	}
 	changelog, err := tr.api.Changelog(ctx, key)
 	if err != nil {

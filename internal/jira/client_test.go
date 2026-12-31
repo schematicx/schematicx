@@ -48,9 +48,9 @@ func TestClient_WaitsOutA429ForItsRetryAfterAndTriesAgain(t *testing.T) {
 }
 
 func TestClient_StopsWaitingOutA429WhenItsContextEnds(t *testing.T) {
-	// Given a Jira that answers every request 429 with Retry-After: 60
+	// Given a Jira that answers every request 429 with Retry-After: 3
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Retry-After", "3")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	t.Cleanup(server.Close)
@@ -69,7 +69,7 @@ func TestClient_StopsWaitingOutA429WhenItsContextEnds(t *testing.T) {
 }
 
 func TestClient_KeepsLaterCallsFromJiraUntilA429sRetryAfterHasPassed(t *testing.T) {
-	// Given a Jira that answered a call 429 with Retry-After: 60, whose context ended during that wait
+	// Given a Jira that answered a call 429 with Retry-After: 60
 	var asked atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		asked.Add(1)
@@ -78,16 +78,12 @@ func TestClient_KeepsLaterCallsFromJiraUntilA429sRetryAfterHasPassed(t *testing.
 	}))
 	t.Cleanup(server.Close)
 	client := jira.NewClient(server.URL, fakeAuthorization)
-	first, cancelFirst := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancelFirst()
-	if _, err := client.Myself(first); err == nil {
+	if _, err := client.Myself(t.Context()); err == nil {
 		t.Fatal("the first call answered, want the 429")
 	}
 
 	// When making another call
-	second, cancelSecond := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancelSecond()
-	_, err := client.GetIssue(second, "ABC-1")
+	_, err := client.GetIssue(t.Context(), "ABC-1")
 
 	// Then it fails with the same 429, and Jira was asked only once
 	var status *jira.StatusError
@@ -173,5 +169,108 @@ func TestClient_SendsTheAccessAsBasicAuthorization(t *testing.T) {
 	// Then Jira answers it
 	if err != nil || got != "factory-account" {
 		t.Errorf("Myself = %q, %v; want factory-account", got, err)
+	}
+}
+
+func TestClient_AnswersA429WithALongRetryAfterAtOnce(t *testing.T) {
+	// Given a Jira that answers every request 429 with Retry-After: 60
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// When reading the access's account
+	_, err := jira.NewClient(server.URL, fakeAuthorization).Myself(ctx)
+
+	// Then it answers the 429 without waiting for ctx to end
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Myself = %v, want the 429 before the context's end", err)
+	}
+}
+
+func TestClient_AsksAJiraThatKeepsAnswering429WithoutAWaitThreeTimesASecondApart(t *testing.T) {
+	// Given a Jira that answers every request 429 with Retry-After: 0
+	var mu sync.Mutex
+	var asked []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		asked = append(asked, time.Now())
+		mu.Unlock()
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// When reading the access's account
+	_, err := jira.NewClient(server.URL, fakeAuthorization).Myself(ctx)
+
+	// Then it answers the 429 after three requests, each about a second after the one before
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests {
+		t.Errorf("Myself = %v, want the 429", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 3 || asked[2].Sub(asked[0]) < 1900*time.Millisecond {
+		t.Errorf("asked at %v, want three times, a second apart", asked)
+	}
+}
+
+func TestClient_KeepsToTheRetryAfterOfA429WhoseBodyBrokeOff(t *testing.T) {
+	// Given a Jira whose 429 with Retry-After: 60 breaks off before the body it announced
+	var asked atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("{"))
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+
+	// When making two calls
+	_, first := client.Myself(t.Context())
+	_, second := client.Myself(t.Context())
+
+	// Then both answer the 429, and Jira was asked only once
+	for _, err := range []error{first, second} {
+		var status *jira.StatusError
+		if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests {
+			t.Errorf("Myself = %v, want the 429", err)
+		}
+	}
+	if got := asked.Load(); got != 1 {
+		t.Errorf("Jira was asked %d times, want 1", got)
+	}
+}
+
+func TestClient_FollowsNoRedirectWithTheAccess(t *testing.T) {
+	// Given a Jira that redirects to another address, which counts its requests
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere.Add(1)
+		writeJSON(w, map[string]string{"accountId": "acc-1"})
+	}))
+	t.Cleanup(other.Close)
+	server := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	t.Cleanup(server.Close)
+
+	// When reading the access's account
+	_, err := jira.NewClient(server.URL, fakeAuthorization).Myself(t.Context())
+
+	// Then it fails with the redirect's status, and the other address got no request
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusFound {
+		t.Errorf("Myself = %v, want a *StatusError of 302", err)
+	}
+	if got := elsewhere.Load(); got != 0 {
+		t.Errorf("the other address got %d requests, want none", got)
 	}
 }

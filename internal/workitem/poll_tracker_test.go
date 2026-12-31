@@ -2,6 +2,7 @@ package workitem_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -241,5 +242,40 @@ func TestPollOnce_AdmitsNoSecondWorkItemForATicketMovedToAnotherKey(t *testing.T
 				t.Errorf("admitted tickets (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+// movedOnTracker is a memory tracker whose tickets all changed since they were listed.
+type movedOnTracker struct{ *trackertest.Memory }
+
+func (movedOnTracker) StartedBy(context.Context, string) (map[string]string, error) {
+	return nil, fmt.Errorf("ABC#1 is now XYZ#7: %w", ticket.ErrMovedOn)
+}
+
+func TestPollOnce_LeavesATicketThatMovedOnSinceItWasListedToALaterPoll(t *testing.T) {
+	// Given ABC#1, listed as labelled factory:g and ready, which has moved to another key since
+	tracker := &trackertest.Memory{}
+	err := tracker.Put(factory.Ticket{
+		Tracker: "jira", Key: "ABC#1", CreatedAt: issueCreated, State: factory.ToDo, Labels: []string{"factory:g", "ready"},
+	}, map[string]string{"factory:g": "alice", "ready": "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t, sqlitetest.Path(t))
+	p := newScopesPoller(t, store, tracker)
+	p.Tracker = movedOnTracker{tracker}
+
+	// When polling once
+	err = p.PollOnce(t.Context())
+	// Then the poll succeeds and admits nothing
+	if err != nil {
+		t.Errorf("PollOnce = %v, want nil", err)
+	}
+	items, err := store.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Errorf("work items = %+v, want none", items)
 	}
 }

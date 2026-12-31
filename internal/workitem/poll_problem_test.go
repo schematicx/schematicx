@@ -39,3 +39,24 @@ func TestNoteFailure_KeepsTheProblemOfAFailureOutsideAPollUntilAPollClearsIt(t *
 		t.Errorf("problem after the poll = %+v, want none", got)
 	}
 }
+
+func TestPollOnce_KeepsTheProblemOfARepoItCouldNotListAndAdmitsFromTheOther(t *testing.T) {
+	// Given a poller naming a problem for each failed listing, acme/widgets failing to list, and acme/gadgets#3 labelled
+	f, tracker, _ := newRefusingPoller(t)
+	f.poller.ListProblemOf = func(repo string, _ error) *workitem.GitHubProblem {
+		return &workitem.GitHubProblem{Tool: repo, Fix: "check " + repo}
+	}
+	tracker.refuse("acme/widgets", errors.New("the search was rejected"))
+
+	// When polling once
+	_ = f.poller.PollOnce(t.Context())
+
+	// Then the problem names acme/widgets, and acme/gadgets#3 is admitted
+	want := &workitem.GitHubProblem{Tool: "acme/widgets", Fix: "check acme/widgets"}
+	if diff := cmp.Diff(want, f.poller.Problem()); diff != "" {
+		t.Errorf("problem (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"acme/gadgets#3"}, admittedKeys(t, f)); diff != "" {
+		t.Errorf("admitted tickets (-want +got):\n%s", diff)
+	}
+}

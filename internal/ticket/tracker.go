@@ -11,6 +11,10 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
+// ErrMovedOn is wrapped by the error of StartedBy for a ticket that no longer is as Started listed it, such as one done
+// or moved to another key since; a later listing shows it as it is.
+var ErrMovedOn = errors.New("the ticket changed since it was listed")
+
 // ErrTicketClosed is wrapped by the error of LinkSubTask, and of CreateSubTask for a ticket an earlier attempt created,
 // when the ticket is closed, which is not linked.
 var ErrTicketClosed = errors.New("the ticket is closed")

@@ -271,21 +271,29 @@ func (a *api) session(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+type ticketWire struct {
+	Tracker string `json:"tracker"`
+	Key     string `json:"key"`
+	URL     string `json:"url"`
+}
+
 type workItemWire struct {
 	ID          string `json:"id"`
 	Issue       int    `json:"issue"`
 	ScheduledBy string `json:"scheduledBy,omitempty"`
 	// OpenedBy is the login of who opened the work item's issue, and OpenedAt when, UTC RFC 3339; both are absent for a
 	// work item without an issue.
-	OpenedBy       string `json:"openedBy,omitempty"`
-	OpenedAt       string `json:"openedAt,omitempty"`
-	Title          string `json:"title"`
-	Repo           string `json:"repo"`
-	Factory        string `json:"factory"`
-	Station        string `json:"station"`
-	Status         string `json:"status"`
-	StartedAt      string `json:"startedAt"`
-	ElapsedSeconds *int64 `json:"elapsedSeconds,omitempty"`
+	OpenedBy string `json:"openedBy,omitempty"`
+	OpenedAt string `json:"openedAt,omitempty"`
+	// Ticket is the ticket the work item started from in a tracker other than GitHub; absent for any other work item.
+	Ticket         *ticketWire `json:"ticket,omitempty"`
+	Title          string      `json:"title"`
+	Repo           string      `json:"repo"`
+	Factory        string      `json:"factory"`
+	Station        string      `json:"station"`
+	Status         string      `json:"status"`
+	StartedAt      string      `json:"startedAt"`
+	ElapsedSeconds *int64      `json:"elapsedSeconds,omitempty"`
 	// WaitingOn, WaitingFor and WaitingPR say what a work item held at its station after its agent finished waits for;
 	// WaitingServer is the MCP server a work item held for a sign-in waits on.
 	WaitingOn     string `json:"waitingOn,omitempty"`
@@ -385,6 +393,9 @@ func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sq
 	}
 	if t := item.Ticket; wire.Issue != 0 && t.Author != "" {
 		wire.OpenedBy, wire.OpenedAt = t.Author, formatTime(t.CreatedAt)
+	}
+	if t := item.Ticket; t != nil && t.Tracker != github.Tracker {
+		wire.Ticket = &ticketWire{Tracker: t.Tracker, Key: t.Key, URL: t.URL}
 	}
 	if r.Status == factory.RunFailed {
 		wire.FailReason = r.FailureReason

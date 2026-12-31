@@ -45,6 +45,7 @@ const (
 	kindUnknownRepo       = "unknown_repo"
 	kindMergeNotAllowed   = "merge_not_allowed"
 	kindNoJira            = "no_jira"
+	kindOtherJiraSite     = "other_jira_site"
 	kindJiraRefused       = "jira_refused"
 	kindJiraUnreadable    = "jira_unreadable"
 	kindJiraUnreachable   = "jira_unreachable"
@@ -77,6 +78,9 @@ type errorWire struct {
 	Branch string `json:"branch,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Output string `json:"output,omitempty"`
+	// Site is the Jira site the gateway reads, and OtherSite the one a request named instead.
+	Site      string `json:"site,omitempty"`
+	OtherSite string `json:"otherSite,omitempty"`
 }
 
 // wireOf is err, from a *github.Client, as the gateway answers it.
@@ -257,6 +261,8 @@ func (w errorWire) err() error {
 		return &MergeNotAllowedError{Repo: w.Repo}
 	case kindNoJira:
 		return ErrNoJira
+	case kindOtherJiraSite:
+		return &OtherJiraSiteError{Site: w.Site, Asked: w.OtherSite}
 	case kindJiraRefused:
 		status := &jira.StatusError{Method: w.Method, Path: w.Path, Code: w.Code, Messages: w.Detail}
 		if w.Timeout {
@@ -307,6 +313,14 @@ func (e *MergeNotAllowedError) MergeNotAllowed() bool { return true }
 
 // ErrNoJira is the gateway answering a read of Jira while it holds no Jira access: its settings name no Jira site.
 var ErrNoJira = errors.New("the gateway holds no Jira access; give its settings a jira block")
+
+// OtherJiraSiteError is the gateway refusing a read of the Jira site Asked before asking Jira, since its settings name
+// Site.
+type OtherJiraSiteError struct{ Site, Asked string }
+
+func (e *OtherJiraSiteError) Error() string {
+	return fmt.Sprintf("the gateway reads the Jira site %s, not %s", e.Site, e.Asked)
+}
 
 // ErrKeyRefused is the gateway refusing a request whose key is missing or wrong.
 var ErrKeyRefused = errors.New("the gateway refused the key")

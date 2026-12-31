@@ -1085,3 +1085,29 @@ func TestGetWorkItem_LeavesOutWhoOpenedForAScheduledItem(t *testing.T) {
 		}
 	}
 }
+
+func TestGetWorkItem_AnswersTheTicketOfAnItemFromJira(t *testing.T) {
+	t.Parallel()
+
+	// Given a session and G-1 made from Jira's ABC-7
+	f := newServer(t)
+	insertWorkItem(t, f.store, factory.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: &factory.Ticket{
+			Tracker: "jira", Key: "ABC-7", URL: "https://example.atlassian.net/browse/ABC-7", State: factory.InProgress,
+		},
+		Title: "Label the button", Station: "implement", CreatedAt: start,
+	})
+
+	// When getting G-1
+	code, body := getAuthed(t, f, "/api/work-items/G-1")
+
+	// Then it answers the ticket's tracker, key and URL
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
+	}
+	want := `{"tracker":"jira","key":"ABC-7","url":"https://example.atlassian.net/browse/ABC-7"}`
+	if diff := cmp.Diff(want, string(rawItemKeys(t, body)["ticket"])); diff != "" {
+		t.Errorf("ticket (-want +got):\n%s", diff)
+	}
+}

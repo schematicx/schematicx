@@ -44,10 +44,18 @@ func Markdown(description json.RawMessage) string {
 		if json.Unmarshal(description, &plain) == nil {
 			return plain
 		}
-		return "<!-- Jira text in a form that could not be read -->\n" + codeFence("json", string(description))
+		return unreadable(description)
+	}
+	if doc.Type != "doc" {
+		return unreadable(description)
 	}
 	w := markdownWriter{named: map[string]bool{}}
 	return strings.Join(w.blocks(doc.Content), "\n\n")
+}
+
+// unreadable is description as it came, for one that is no document in Jira's format.
+func unreadable(description json.RawMessage) string {
+	return "<!-- Jira text in a form that could not be read -->\n" + codeFence("json", string(description))
 }
 
 // markdownWriter writes one document's nodes as Markdown.
@@ -263,6 +271,14 @@ func attrText(node adfNode) string {
 	return ""
 }
 
+// labelEscaper keeps a link's text from ending its label, and hrefEscaper its address from ending the link.
+var (
+	labelEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`)
+	hrefEscaper  = strings.NewReplacer(
+		"(", "%28", ")", "%29", " ", "%20", "<", "%3C", ">", "%3E", `\`, "%5C", "\n", "%0A", "\r", "%0D", "\t", "%09",
+	)
+)
+
 // markedText is a text node's text with its code, strong, em, strike and link marks as Markdown. Other marks, such as
 // underline or a colour, keep the plain text.
 func markedText(node adfNode) string {
@@ -278,6 +294,9 @@ func markedText(node adfNode) string {
 	if has["code"] {
 		text = codeSpan(text)
 	} else {
+		if href != "" {
+			text = labelEscaper.Replace(text)
+		}
 		for _, m := range []struct{ mark, wrap string }{{"strike", "~~"}, {"em", "*"}, {"strong", "**"}} {
 			if has[m.mark] {
 				text = wrap(text, m.wrap)
@@ -285,7 +304,7 @@ func markedText(node adfNode) string {
 		}
 	}
 	if href != "" {
-		return "[" + text + "](" + href + ")"
+		return "[" + text + "](" + hrefEscaper.Replace(href) + ")"
 	}
 	return text
 }

@@ -19,8 +19,19 @@ import (
 // DefaultTimeout is how long one request to Jira may take when Client.Timeout is zero.
 const DefaultTimeout = 30 * time.Second
 
-// defaultRetryWait is the wait after a 429 that names no Retry-After.
-const defaultRetryWait = 5 * time.Second
+// defaultRetryWait is the wait after a 429 that names no Retry-After, and minRetryWait the least one, also for a
+// Retry-After of zero.
+const (
+	defaultRetryWait = 5 * time.Second
+	minRetryWait     = time.Second
+)
+
+// A call waits out a 429 itself only while the wait is at most maxWaitInCall, and sends at most maxTries times, so that
+// a longer limit is answered at once and shows.
+const (
+	maxWaitInCall = 5 * time.Second
+	maxTries      = 3
+)
 
 // maxBodyBytes bounds how much of an answer is read: a page of issues with their descriptions is far smaller.
 const maxBodyBytes = 32 << 20
@@ -32,8 +43,8 @@ const issueFields = "summary,description,labels,status,creator,reporter,created"
 type Client struct {
 	site          string
 	authorization string
-	// HTTP sends the requests; nil means http.DefaultClient.
-	HTTP *http.Client
+	// http follows no redirect, which could take the access to another address.
+	http *http.Client
 	// Timeout bounds each request; zero means DefaultTimeout.
 	Timeout time.Duration
 
@@ -48,7 +59,10 @@ type Client struct {
 // NewClient is a Client of the Jira site (https://example.atlassian.net) sending authorization, as it is, as
 // "Basic <authorization>".
 func NewClient(site, authorization string) *Client {
-	return &Client{site: strings.TrimSuffix(site, "/"), authorization: authorization}
+	return &Client{
+		site: strings.TrimSuffix(site, "/"), authorization: authorization,
+		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+	}
 }
 
 // Issue is a Jira issue as the REST API answers it.
@@ -190,10 +204,11 @@ func (c *Client) Myself(ctx context.Context) (string, error) {
 	return me.AccountID, nil
 }
 
-// get sends a GET of path with query and decodes the answer into into. A 429 is waited out for as long as its
-// Retry-After says, within ctx, and sent again; every other call of c waits it out too, also one made after ctx ended.
+// get sends a GET of path with query and decodes the answer into into. After a 429 no call of c reaches Jira for as long
+// as its Retry-After says: a wait of at most maxWaitInCall is waited out within ctx and the GET sent again, at most
+// maxTries times in all, and a longer one answers the 429 at once.
 func (c *Client) get(ctx context.Context, path string, query url.Values, into any) error {
-	for {
+	for try := 1; ; try++ {
 		if err := c.waitOutLimit(ctx); err != nil {
 			return err
 		}
@@ -202,6 +217,9 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, into an
 			return err
 		}
 		c.limit(time.Now().Add(wait), err)
+		if try == maxTries {
+			return err
+		}
 	}
 }
 
@@ -214,7 +232,8 @@ func (c *Client) limit(until time.Time, refused error) {
 	}
 }
 
-// waitOutLimit waits until Jira's last 429 lets c call again; when ctx ends first it answers that 429 with ctx's error.
+// waitOutLimit waits until Jira's last 429 lets c call again; it answers that 429 at once when that is longer than
+// maxWaitInCall away, and with ctx's error when ctx ends first.
 func (c *Client) waitOutLimit(ctx context.Context) error {
 	for {
 		c.mu.Lock()
@@ -222,6 +241,9 @@ func (c *Client) waitOutLimit(ctx context.Context) error {
 		c.mu.Unlock()
 		if wait <= 0 {
 			return nil
+		}
+		if wait > maxWaitInCall {
+			return refused
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -251,19 +273,13 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 	}
 	req.Header.Set("Authorization", "Basic "+c.authorization)
 	req.Header.Set("Accept", "application/json")
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	resp, err := httpClient.Do(req)
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
-	if err != nil {
-		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
-	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	// The status and Retry-After hold even when the body broke off.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		refused := &StatusError{
 			Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: errorMessages(body, c.authorization),
@@ -272,6 +288,9 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 			return retryAfter(resp.Header.Get("Retry-After"), time.Now()), refused
 		}
 		return 0, refused
+	}
+	if readErr != nil {
+		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: readErr}
 	}
 	if messages := errorMessages(body, c.authorization); messages != "" {
 		return 0, &StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: messages}
@@ -283,13 +302,13 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 }
 
 // retryAfter is the wait a Retry-After header asks for, in seconds or as an HTTP date after now, or defaultRetryWait
-// when it names none.
+// when it names none; at least minRetryWait.
 func retryAfter(header string, now time.Time) time.Duration {
 	if seconds, err := strconv.Atoi(strings.TrimSpace(header)); err == nil && seconds >= 0 {
-		return max(time.Duration(seconds)*time.Second, time.Millisecond)
+		return max(time.Duration(seconds)*time.Second, minRetryWait)
 	}
 	if at, err := http.ParseTime(header); err == nil {
-		return max(at.Sub(now), time.Millisecond)
+		return max(at.Sub(now), minRetryWait)
 	}
 	return defaultRetryWait
 }

@@ -36,7 +36,8 @@ The factory's MCP endpoint, `POST /mcp`, and its OAuth sign-in are not for the c
 ## Scheduled work items
 
 A work item a station's schedule made has no issue: in `GET /api/work-items` and `GET /api/work-items/{id}` its
-`issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key.
+`issue` is `0` and `scheduledBy` names that station. A work item made from an issue has no `scheduledBy` key. One made
+from a ticket in another tracker has `issue` `0` and `ticket`, the ticket's `tracker` (`jira`), `key` and `url`.
 
 ## Pull requests
 

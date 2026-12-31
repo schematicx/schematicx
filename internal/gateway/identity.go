@@ -103,13 +103,18 @@ type Settings struct {
 // login before posting with it, so an identity only ever posts as its first login. It keeps the copies of the repos as
 // copies says, reaching GitHub's git with the main token.
 func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Logger) (*Server, error) {
+	// No program the gateway starts gets the Jira access.
+	var hidden []string
+	if tokens.JiraEnv != "" {
+		hidden = []string{tokens.JiraEnv}
+	}
 	main := tokens.Main
 	switch {
 	case main != nil:
 	case tokens.MainEnv != "":
 		main = github.EnvToken{Name: tokens.MainEnv, LookupEnv: os.LookupEnv}
 	default:
-		main = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh")}
+		main = github.EnvOrGH{LookupEnv: os.LookupEnv, GHToken: github.GHAuthToken("gh", hidden...)}
 	}
 	clients := make(map[string]*github.Client, len(settings.Identities))
 	for name, identity := range settings.Identities {
@@ -118,7 +123,7 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 		case identity.TokenEnv != "":
 			source = github.EnvToken{Name: identity.TokenEnv, LookupEnv: os.LookupEnv}
 		case len(identity.TokenCommand) > 0:
-			source = &github.CommandToken{Argv: identity.TokenCommand}
+			source = &github.CommandToken{Argv: identity.TokenCommand, HiddenEnvs: hidden}
 		default:
 			continue
 		}
@@ -135,7 +140,7 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 		}
 		jiraClient = jira.NewClient(tokens.JiraSite, access)
 	}
-	copies.Token = main
+	copies.Token, copies.HiddenEnvs = main, hidden
 	if copies.Logger == nil {
 		copies.Logger = logger
 	}
@@ -148,6 +153,7 @@ func New(tokens Tokens, settings Settings, copies CopiesConfig, logger *slog.Log
 		return nil, err
 	}
 	s.copies, s.key, s.jira = kept, cmp.Or(settings.EngineKey, kept.engineKey()), jiraClient
+	s.jiraSite = jiraSiteName(tokens.JiraSite)
 	s.mayMerge, s.jobGrace = mayMergeOnly(settings.MayMerge), settings.JobGrace
 	s.announced = gatewayjobs.Settings{
 		Identities: identityOrder(settings.IdentityOrder, clients), MayMerge: slices.Clone(settings.MayMerge),

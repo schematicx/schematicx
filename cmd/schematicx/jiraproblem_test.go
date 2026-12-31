@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -107,6 +108,21 @@ func TestJiraProblem_NamesTheFixForEachWayJiraFails(t *testing.T) {
 		{"a gateway without Jira", fmt.Errorf("read Jira: %w", gateway.ErrNoJira), &workitem.GitHubProblem{
 			Tool: "gateway.yaml", Fix: "give the gateway's gateway.yaml a jira block and restart the gateway",
 		}},
+		{
+			"a gateway on another site", &gateway.OtherJiraSiteError{Site: "https://a.example.com", Asked: "https://b.example.com"},
+			&workitem.GitHubProblem{
+				Tool: "gateway.yaml",
+				Fix: "name the same Jira site in config.yaml and the gateway's gateway.yaml and restart both; " +
+					"the gateway reads https://a.example.com",
+			},
+		},
+		{
+			"no account read", &jiraAccountError{err: &jira.StatusError{Code: http.StatusNotFound}},
+			&workitem.GitHubProblem{
+				Tool: "Jira",
+				Fix:  "check the Jira site in config.yaml and gateway.yaml; it did not name the access's account",
+			},
+		},
 		{"one missing project", &jira.StatusError{Code: http.StatusNotFound}, nil},
 	}
 	for _, c := range cases {
@@ -120,6 +136,36 @@ func TestJiraProblem_NamesTheFixForEachWayJiraFails(t *testing.T) {
 			// Then it is the fix for that failure, or none for one project's 404
 			if diff := cmp.Diff(c.want, got); diff != "" {
 				t.Errorf("problem (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestJiraPoller_ASearchJiraRejectsIsAProblemNamingTheProject(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusOK} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			// Given a Jira answering every search code with an error in the body, and a poller of project ABC
+			rejecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, `{"errorMessages":["The value 'ABC' does not exist for the field 'project'."]}`)
+			}))
+			t.Cleanup(rejecting.Close)
+			poller := &workitem.Poller{
+				Tracker: jira.NewTracker(jira.NewClient(rejecting.URL, "access"), rejecting.URL), Store: sqlitetest.Open(t),
+				Definition: definition.Fixed(factory.Definition{Factories: []factory.Factory{{
+					Key: "g", Letter: "G",
+					Stations: []factory.Station{{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}}},
+				}}}),
+				Repos: []string{"ABC"}, RepoOf: map[string]string{"ABC": "acme/widgets"}, Logger: slog.New(slog.DiscardHandler),
+				Now: time.Now, ProblemOf: jiraProblem("JIRA_AUTHORIZATION"), ListProblemOf: jiraListProblem,
+			}
+
+			// When polling once
+			_ = poller.PollOnce(t.Context())
+
+			// Then the poller's problem names ABC
+			if got := poller.Problem(); got == nil || got.Tool != "Jira project ABC" {
+				t.Errorf("problem = %+v, want one naming Jira project ABC", got)
 			}
 		})
 	}

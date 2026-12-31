@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/schematicx/schematicx/internal/jira"
 )
@@ -18,10 +19,18 @@ type jiraAccountWire struct {
 	AccountID string `json:"accountId"`
 }
 
-// jiraOf is s's Jira client, or false after answering that the gateway holds no Jira access.
+// jiraSiteParam names the Jira site the engine's settings read.
+const jiraSiteParam = "site"
+
+// jiraOf is s's Jira client, or false after answering that the gateway holds no Jira access, or one to another site than
+// r names.
 func (s *Server) jiraOf(w http.ResponseWriter, r *http.Request, action string) (*jira.Client, bool) {
 	if s.jira == nil {
 		s.fail(w, r, action, errorWire{Kind: kindNoJira})
+		return nil, false
+	}
+	if site := r.URL.Query().Get(jiraSiteParam); site != s.jiraSite {
+		s.fail(w, r, action, errorWire{Kind: kindOtherJiraSite, Site: s.jiraSite, OtherSite: site})
 		return nil, false
 	}
 	return s.jira, true
@@ -114,22 +123,35 @@ func jiraWireOf(err error) errorWire {
 // its jira.Tracker on it.
 type JiraClient struct {
 	client *Client
+	site   string
 }
 
 var _ jira.API = JiraClient{}
 
-// Jira is c's reads of Jira, made in no run's name and as no identity.
-func (c *Client) Jira() JiraClient {
+// Jira is c's reads of the Jira site (https://example.atlassian.net), made in no run's name and as no identity. A gateway
+// reading another site answers each with an *OtherJiraSiteError.
+func (c *Client) Jira(site string) JiraClient {
 	own := *c.engine()
 	own.identity = ""
-	return JiraClient{client: &own}
+	return JiraClient{client: &own, site: jiraSiteName(site)}
+}
+
+// jiraSiteName is site in the one form the engine and the gateway compare.
+func jiraSiteName(site string) string { return strings.ToLower(strings.TrimSuffix(site, "/")) }
+
+// get answers the gateway's action below jiraPrefix for j's site into into.
+func (j JiraClient) get(ctx context.Context, action string, query url.Values, into any) error {
+	if query == nil {
+		query = url.Values{}
+	}
+	query.Set(jiraSiteParam, j.site)
+	return j.client.send(ctx, http.MethodGet, jiraPrefix+action+"?"+query.Encode(), nil, into)
 }
 
 // Search returns every issue jql finds.
 func (j JiraClient) Search(ctx context.Context, jql string) ([]jira.Issue, error) {
 	var issues []jira.Issue
-	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/search?"+url.Values{"jql": {jql}}.Encode(), nil,
-		&issues); err != nil {
+	if err := j.get(ctx, "/search", url.Values{"jql": {jql}}, &issues); err != nil {
 		return nil, fmt.Errorf("search Jira through the gateway: %w", err)
 	}
 	return issues, nil
@@ -138,7 +160,7 @@ func (j JiraClient) Search(ctx context.Context, jql string) ([]jira.Issue, error
 // GetIssue returns the issue with key (ABC-12) as Jira has it now.
 func (j JiraClient) GetIssue(ctx context.Context, key string) (jira.Issue, error) {
 	var issue jira.Issue
-	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/issues/"+url.PathEscape(key), nil, &issue); err != nil {
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key), nil, &issue); err != nil {
 		return jira.Issue{}, fmt.Errorf("read Jira issue %s through the gateway: %w", key, err)
 	}
 	return issue, nil
@@ -147,8 +169,7 @@ func (j JiraClient) GetIssue(ctx context.Context, key string) (jira.Issue, error
 // Changelog returns every change of the issue with key (ABC-12), with the account of the gateway's access.
 func (j JiraClient) Changelog(ctx context.Context, key string) (jira.Changelog, error) {
 	var changelog jira.Changelog
-	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/issues/"+url.PathEscape(key)+"/changelog", nil,
-		&changelog); err != nil {
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/changelog", nil, &changelog); err != nil {
 		return jira.Changelog{}, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
 	}
 	return changelog, nil
@@ -157,7 +178,7 @@ func (j JiraClient) Changelog(ctx context.Context, key string) (jira.Changelog, 
 // Myself returns the accountId of the account of the gateway's Jira access.
 func (j JiraClient) Myself(ctx context.Context) (string, error) {
 	var wire jiraAccountWire
-	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/myself", nil, &wire); err != nil {
+	if err := j.get(ctx, "/myself", nil, &wire); err != nil {
 		return "", fmt.Errorf("read the Jira account of the gateway's access: %w", err)
 	}
 	return wire.AccountID, nil
