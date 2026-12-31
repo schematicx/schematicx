@@ -79,12 +79,17 @@ type Output struct {
 	At    time.Time
 }
 
-// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state.
+// ToolCall is one tool call: the tool, what it was called on, the first line of its result and its state, and in full
+// its Input and the text of its answer, Output, each kept to a bound with how many bytes past it were cut.
 type ToolCall struct {
-	Name   string
-	Arg    string
-	Detail string
-	State  string
+	Name      string
+	Arg       string
+	Detail    string
+	State     string
+	Input     string
+	InputCut  int
+	Output    string
+	OutputCut int
 }
 
 // Event is what one line of the program's output gave, and the session the output has named so far.
@@ -276,12 +281,20 @@ func (p Parser) Feed(line []byte, at time.Time) []Output {
 	return outputsOf(p.p.Feed(line, at))
 }
 
+// Unanswered is, at the end of the output, the tool calls still waiting for their answers, failed, read at at.
+func (p Parser) Unanswered(at time.Time) []Output {
+	return outputsOf(p.p.Unanswered(at))
+}
+
 func outputsOf(outputs []agentcli.Output) []Output {
 	out := make([]Output, 0, len(outputs))
 	for _, o := range outputs {
 		var tools []ToolCall
 		for _, c := range o.Tools {
-			tools = append(tools, ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+			tools = append(tools, ToolCall{
+				Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State,
+				Input: c.Input, InputCut: c.InputCut, Output: c.Output, OutputCut: c.OutputCut,
+			})
 		}
 		out = append(out, Output{Kind: kindOf(o.Kind), Text: o.Text, Tools: tools, At: o.At})
 	}

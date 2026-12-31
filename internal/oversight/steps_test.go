@@ -299,3 +299,49 @@ func TestReadRun_ReadsTheStepsOfASpawnedAgentsRun(t *testing.T) {
 		t.Errorf("steps = %+v, want the review's message last", page.Steps)
 	}
 }
+
+func TestReadRun_ReadsACommandsAnswerCutInTheStepsToItsEndWithStepAndFrom(t *testing.T) {
+	// Given G-1 whose build 1 ran a command that answered 3000 lines
+	s, runs := startedRuns(t, 1)
+	var answer strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&answer, "ok  internal/pkg%04d\n", i)
+	}
+	call := factory.ToolCall{
+		Name: "Bash", Arg: "go test ./...", Detail: "ok  internal/pkg0000", State: factory.ToolOK,
+		Input: `{"command":"go test ./..."}`, Output: answer.String(),
+	}
+	entry := newEntry(t, factory.KindTools, factory.ToolsData{Tools: []factory.ToolCall{call}})
+	if _, err := s.AddRunEntry(t.Context(), runs[0], entry); err != nil {
+		t.Fatal(err)
+	}
+
+	// When reading the steps, then the cut step from its start and from each next part on until its end
+	var page stepsPage
+	decodeAnswer(t, callReadRun(t, s, `{"ref":"G-1","station":"build","number":1,"steps":{}}`), &page)
+	last := page.Steps[len(page.Steps)-1]
+	var text strings.Builder
+	args := fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d}`, last.ID)
+	for parts := 0; ; parts++ {
+		var part stepPart
+		decodeAnswer(t, callReadRun(t, s, args), &part)
+		text.WriteString(part.Text)
+		if part.Next == 0 || parts > 10 {
+			break
+		}
+		args = fmt.Sprintf(`{"ref":"G-1","station":"build","number":1,"step":%d,"from":%d}`, last.ID, part.Next)
+	}
+
+	// Then the page cuts the step, and its parts put together hold the call with its whole input and answer
+	if last.Kind != factory.KindTools || last.Cut == 0 || last.Read == "" {
+		t.Errorf("last step = %s cut %d read %q, want the tools step cut with how to read it", last.Kind, last.Cut,
+			last.Read)
+	}
+	var read factory.ToolsData
+	if err := json.Unmarshal([]byte(text.String()), &read); err != nil {
+		t.Fatalf("decode the step's parts: %v", err)
+	}
+	if diff := cmp.Diff([]factory.ToolCall{call}, read.Tools); diff != "" {
+		t.Errorf("tools read in full (-want +got):\n%s", diff)
+	}
+}

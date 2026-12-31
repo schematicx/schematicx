@@ -17,7 +17,10 @@ func OutputEntry(o runner.Output) (factory.Entry, error) {
 	case runner.Tools:
 		tools := make([]factory.ToolCall, 0, len(o.Tools))
 		for _, c := range o.Tools {
-			tools = append(tools, factory.ToolCall{Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State})
+			tools = append(tools, factory.ToolCall{
+				Name: c.Name, Arg: c.Arg, Detail: c.Detail, State: c.State,
+				Input: c.Input, InputCut: c.InputCut, Output: c.Output, OutputCut: c.OutputCut,
+			})
 		}
 		return factory.NewEntry(factory.KindTools, factory.ToolsData{Tools: tools}, o.At)
 	case runner.End:

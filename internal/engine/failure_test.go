@@ -200,7 +200,7 @@ func TestRunOnce_LeavesTheRunRunningWhenTheStoreCannotEndIt(t *testing.T) {
 	}
 }
 
-func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *testing.T) {
+func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimitAndTheEarlierOneUnansweredAtTheEnd(t *testing.T) {
 	t.Parallel()
 
 	// Given a claude whose first tool result is padded past 10 MiB and whose second tool call ends normally
@@ -219,7 +219,8 @@ func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *t
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the run is done and its only tools entry is the second call's
+	// Then the run is done, its first tools entry is the second call's and the first call is stored at the end without an
+	// answer
 	d := detail(t, f.store)
 	if d.Run == nil || d.Run.Status != factory.RunDone {
 		t.Fatalf("run = %+v, want done", d.Run)
@@ -235,7 +236,15 @@ func TestRunOnce_StoresALaterToolCallWhenAnEarlierOnesResultWasOverTheLimit(t *t
 		}
 		tools = append(tools, data)
 	}
-	want := []factory.ToolsData{{Tools: []factory.ToolCall{{Name: "Read", Arg: "b.go", Detail: "package b", State: factory.ToolOK}}}}
+	want := []factory.ToolsData{
+		{Tools: []factory.ToolCall{{
+			Name: "Read", Arg: "b.go", Detail: "package b", State: factory.ToolOK, Input: `{"file_path":"b.go"}`,
+			Output: "package b",
+		}}},
+		{Tools: []factory.ToolCall{{
+			Name: "Read", Arg: "a.go", Detail: "no answer: the program ended first", State: factory.ToolFailed, Input: `{"file_path":"a.go"}`,
+		}}},
+	}
 	if diff := cmp.Diff(want, tools); diff != "" {
 		t.Errorf("tools entries (-want +got):\n%s", diff)
 	}
