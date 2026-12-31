@@ -53,7 +53,7 @@ func TestCommentPR_PostsOnTheWorkItemsPRThroughTheGatewayInTheRunsName(t *testin
 	if answer.IsError || !strings.Contains(answer.Content[0].Text, "#12") {
 		t.Errorf("answer = %+v, want a non-error naming #12", answer)
 	}
-	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review"+"\n\n<!-- schematicx kind=comment ref=G-1 -->" {
+	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
 		t.Errorf("comments = %q, want one with the text", got)
 	}
 }

@@ -429,7 +429,7 @@ func callReadPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"reviews; call read_pr again."), nil
 	}
-	conversation := conversationComments(comments, ownLogin, trust.Trusted, trust.IsOwnComment)
+	conversation := conversationComments(comments, ownLogin, trust.Trusted)
 	if ownLogin == "" && (len(conversation.shown) > 0 || conversation.left > 0) {
 		return refused("read_pr could not read the token's GitHub login, so it cannot leave out the factory's own " +
 			"conversation comments; call read_pr again."), nil
@@ -504,15 +504,9 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if pr.State != "open" {
 		return refused(fmt.Sprintf("comment_pr: pull request #%d is closed.", number)), nil
 	}
-	ref := factory.Ref(s.run.Letter, s.run.Number)
-	// The marker keeps read_pr from showing an agent's comment, posted as an identity, as a trusted person's words.
-	marker, err := github.CommentMarker("comment", ref)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("comment on PR #%d of run %d: %w", number, s.run.ID, err)
-	}
 	// A comment GitHub may already hold must reach the history even when the agent's call is canceled meanwhile.
 	ctx = context.WithoutCancel(ctx)
-	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text+"\n\n"+marker); err != nil {
+	if err := poster.CreateComment(ctx, s.run.Repo, number, in.Text); err != nil {
 		if outcomeUnknown(err) {
 			return refused(fmt.Sprintf("comment_pr: GitHub's answer was lost, so the comment may be on pull request "+
 				"#%d already; read the pull request before commenting again: %s", number,
@@ -525,6 +519,7 @@ func callCommentPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolRe
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}
+	ref := factory.Ref(s.run.Letter, s.run.Number)
 	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record comment on PR #%d of run %d: %w", number, s.run.ID, err)
 	}

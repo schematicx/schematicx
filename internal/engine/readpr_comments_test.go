@@ -96,44 +96,40 @@ func TestReadPRConversation_LeavesOutAndCountsAStrangersComment(t *testing.T) {
 	}
 }
 
-func TestReadPRConversation_LeavesOutTheFactorysOwnCommentsUncounted(t *testing.T) {
+func TestReadPRConversation_LeavesOutTheTokensOwnCommentsUncounted(t *testing.T) {
 	t.Parallel()
 
-	marker, err := github.CommentMarker("answer", "G-1")
+	// Given a PR whose conversation holds a comment by the token's login in another case
+	comments := conversationAnswer(t, [3]string{"Factory-Bot", "2026-12-01T10:00:00Z", "Opened the PR."})
+
+	// When the agent opens the PR and calls read_pr
+	text := readPRWithComments(t, comments)
+
+	// Then the comment is not shown and not counted as left out
+	if strings.Contains(text, "Opened the PR.") || strings.Contains(text, "<comment author=") {
+		t.Errorf("answer %q shows the factory's own comment", text)
+	}
+	if !strings.HasSuffix(text, "\n0 conversation comments by untrusted logins left out.") {
+		t.Errorf("answer %q counts the factory's own comment as left out", text)
+	}
+}
+
+func TestReadPRConversation_ShowsAMarkedCommentByAnIdentityWithItsAuthor(t *testing.T) {
+	t.Parallel()
+
+	marker, err := github.CommentMarker("comment", "G-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tests := []struct {
-		name    string
-		comment [3]string
-	}{
-		{
-			name:    "a comment by the token's login in another case",
-			comment: [3]string{"Factory-Bot", "2026-12-01T10:00:00Z", "Opened the PR."},
-		},
-		{
-			name:    "an identity's comment ending with the factory's marker",
-			comment: [3]string{"reviewer-bot", "2026-12-01T10:00:00Z", "Reviewed it.\n" + marker + "\n"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	// Given a PR whose conversation holds a comment by the identity reviewer-bot ending with the factory's marker
+	comments := conversationAnswer(t, [3]string{"reviewer-bot", "2026-12-01T10:00:00Z", "Reviewed it.\n" + marker})
 
-			// Given a PR whose conversation holds the case's comment
-			comments := conversationAnswer(t, tt.comment)
+	// When the agent opens the PR and calls read_pr
+	text := readPRWithComments(t, comments)
 
-			// When the agent opens the PR and calls read_pr
-			text := readPRWithComments(t, comments)
-
-			// Then the comment is not shown and not counted as left out
-			if strings.Contains(text, tt.comment[2]) || strings.Contains(text, "<comment author=") {
-				t.Errorf("answer %q shows the factory's own comment", text)
-			}
-			if !strings.HasSuffix(text, "\n0 conversation comments by untrusted logins left out.") {
-				t.Errorf("answer %q counts the factory's own comment as left out", text)
-			}
-		})
+	// Then the comment is shown with reviewer-bot as its author
+	if !strings.Contains(text, `<comment author="reviewer-bot" at="2026-12-01T10:00:00Z">`+"\nReviewed it.") {
+		t.Errorf("answer %q does not show reviewer-bot's comment", text)
 	}
 }
 

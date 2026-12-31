@@ -25,13 +25,11 @@ type conversationReading struct {
 }
 
 // conversationComments answers, of comments oldest first, the newest trusted ones that fit maxConversationComments and
-// maxConversationText, leaving out ownLogin's (ignoring case) and those isOwn reports as the factory's, uncounted.
-func conversationComments(comments []github.IssueComment, ownLogin string, trusted func(string) bool,
-	isOwn func(author, body string) bool,
-) conversationReading {
+// maxConversationText, leaving out ownLogin's (ignoring case) uncounted.
+func conversationComments(comments []github.IssueComment, ownLogin string, trusted func(string) bool) conversationReading {
 	var r conversationReading
 	for _, c := range comments {
-		if ownLogin != "" && strings.EqualFold(c.Author, ownLogin) || isOwn(c.Author, c.Body) {
+		if ownLogin != "" && strings.EqualFold(c.Author, ownLogin) {
 			continue
 		}
 		if !trusted(c.Author) {

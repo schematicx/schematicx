@@ -116,7 +116,7 @@ func TestCommentPR_PostsOneCommentWithTheTextOnTheOpenPR(t *testing.T) {
 	if answer.IsError || !strings.Contains(answer.Content[0].Text, "#12") {
 		t.Errorf("answer = %+v, want a non-error naming #12", answer)
 	}
-	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review"+"\n\n<!-- schematicx kind=comment ref=G-1 -->" {
+	if got := gh.posted(); len(got) != 1 || got[0] != "@coderabbitai review" {
 		t.Errorf("comments = %q, want one with the text", got)
 	}
 }
@@ -190,7 +190,7 @@ func TestCommentPR_PostsATextOfExactly4000Characters(t *testing.T) {
 	if answer.IsError {
 		t.Errorf("answer = %+v, want a non-error", answer)
 	}
-	if got := gh.posted(); len(got) != 1 || got[0] != text+"\n\n<!-- schematicx kind=comment ref=G-1 -->" {
+	if got := gh.posted(); len(got) != 1 || got[0] != text {
 		t.Errorf("posted %d comments, want one with the text", len(got))
 	}
 }
