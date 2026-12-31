@@ -125,6 +125,17 @@ func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limi
 	return issues, nil
 }
 
+// NewestIssues returns the issues, open and closed, among the 100 newest entries of repo (owner/repo), newest first.
+// Pull requests are left out but count as entries, so it is one request however many of them repo has.
+func (c *Client) NewestIssues(ctx context.Context, repo string) ([]Issue, error) {
+	query := url.Values{"state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"100"}}
+	entries, _, err := c.getPage(ctx, c.base()+"/repos/"+repo+"/issues?"+query.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("list the newest issues of %s: %w", repo, err)
+	}
+	return slices.DeleteFunc(entries, func(entry Issue) bool { return entry.PullRequest }), nil
+}
+
 // Issue returns issue number of repo (owner/repo) as GitHub has it now.
 func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, error) {
 	var wire issueWire

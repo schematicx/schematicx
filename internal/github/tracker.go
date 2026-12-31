@@ -37,6 +37,7 @@ func (tr IssueTracker) WithLogin(login func(ctx context.Context) string) IssueTr
 type IssueClient interface {
 	ListOpenIssues(ctx context.Context, repo, label string) ([]Issue, error)
 	ListIssues(ctx context.Context, repo, state, label string, limit int) ([]Issue, error)
+	NewestIssues(ctx context.Context, repo string) ([]Issue, error)
 	Issue(ctx context.Context, repo string, number int) (Issue, error)
 	LabelAdders(ctx context.Context, repo string, number int) (map[string]string, error)
 	AddLabels(ctx context.Context, repo string, number int, labels ...string) error
@@ -180,9 +181,6 @@ func (tr IssueTracker) CreateSubTask(ctx context.Context, parentKey string, in t
 // parent's key, then "/" and the attempt.
 const subTaskMarker = "subtask"
 
-// lostCreateLookback is how many of a repo's newest issues are searched for one whose creation's answer was lost.
-const lostCreateLookback = 100
-
 // createIssue creates the issue in describes in repo as a sub-task of parentKey. With an attempt, an issue whose
 // creation's answer was lost, now or in an earlier call, is found by the marker its text carries; one found closed is
 // answered with an error wrapping ticket.ErrTicketClosed.
@@ -236,7 +234,7 @@ func (tr IssueTracker) findCreated(ctx context.Context, repo, marker string) (Is
 		if login == "" {
 			return false, errors.New("could not read the token's login from GitHub")
 		}
-		issues, err := tr.Client.ListIssues(ctx, repo, "all", "", lostCreateLookback)
+		issues, err := tr.Client.NewestIssues(ctx, repo)
 		if err != nil {
 			return false, err
 		}

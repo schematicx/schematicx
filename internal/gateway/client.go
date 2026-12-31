@@ -267,6 +267,16 @@ func (c *Client) ListIssues(ctx context.Context, repo, state, label string, limi
 	return issues, nil
 }
 
+// NewestIssues returns the issues, open and closed, among the 100 newest entries of repo (owner/repo), newest first,
+// leaving pull requests out.
+func (c *Client) NewestIssues(ctx context.Context, repo string) ([]github.Issue, error) {
+	var issues []github.Issue
+	if err := c.call(ctx, http.MethodGet, repo, "/newest-issues", nil, &issues); err != nil {
+		return nil, fmt.Errorf("list the newest issues of %s: %w", repo, err)
+	}
+	return issues, nil
+}
+
 // Issue returns issue number of repo (owner/repo) as GitHub has it now.
 func (c *Client) Issue(ctx context.Context, repo string, number int) (github.Issue, error) {
 	var issue github.Issue

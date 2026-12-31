@@ -659,8 +659,13 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	issues, err := s.githubOf(r).ListIssues(r.Context(), repoOf(r), query.Get("state"), query.Get("label"), limit)
-	s.learnCreated(r, issues)
 	s.answer(w, r, "list issues", issues, err)
+}
+
+func (s *Server) newestIssues(w http.ResponseWriter, r *http.Request) {
+	issues, err := s.githubOf(r).NewestIssues(r.Context(), repoOf(r))
+	s.learnCreated(r, issues)
+	s.answer(w, r, "list newest issues", issues, err)
 }
 
 // learnCreated adds to the reach of the run that sent r those of issues that were created as sub-tasks of its ticket by

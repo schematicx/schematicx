@@ -2,7 +2,11 @@ package github_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -186,11 +190,11 @@ func (c lostCreate) CreateIssue(ctx context.Context, repo, title, body string) (
 	return github.CreatedIssue{}, lostAnswerError{}
 }
 
-func (c lostCreate) ListIssues(ctx context.Context, repo, state, label string, limit int) ([]github.Issue, error) {
+func (c lostCreate) NewestIssues(ctx context.Context, repo string) ([]github.Issue, error) {
 	if c.listErr != nil {
 		return nil, c.listErr
 	}
-	issues, err := c.IssueClient.ListIssues(ctx, repo, state, label, limit)
+	issues, err := c.IssueClient.NewestIssues(ctx, repo)
 	for i := range issues {
 		issues[i].Body = strings.TrimRight(issues[i].Body, "\n")
 	}
@@ -328,6 +332,43 @@ func TestIssueTrackerCreateSubTask_PassesByAStrangersCopyOfTheLostIssue(t *testi
 	// When creating the sub-task again
 	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7", in)
 	// Then the factory's own issue is answered
+	if err != nil || got.Key != "acme/widgets#101" {
+		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#101", got.Key, err)
+	}
+}
+
+func TestIssueTrackerCreateSubTask_FindsTheLostIssueInARepoWithManyPagesOfClosedPullRequests(t *testing.T) {
+	// Given a lost issue #101 among the newest entries of a GitHub that fails on any page of older pull requests
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/acme/widgets/issues", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("page") {
+			http.Error(w, `{"message":"read past the newest entries"}`, http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=2>; rel="next"`)
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": 1102, "number": 102, "state": "closed", "pull_request": map[string]any{"url": "x"}},
+			{
+				"id": 1101, "number": 101, "state": "open", "user": map[string]any{"login": "factory-bot"},
+				"body": "Add it.\n\n<!-- schematicx kind=subtask ref=acme/widgets#7/a1 -->",
+			},
+		})
+	})
+	mux.HandleFunc("POST /repos/acme/widgets/issues/7/sub_issues", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	tracker := github.IssueTracker{
+		Client:    &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t1")},
+		LookDelay: time.Minute, Login: factoryLogin,
+	}
+
+	// When creating the sub-task again
+	got, err := tracker.CreateSubTask(t.Context(), "acme/widgets#7",
+		ticket.NewSubTask{Title: "Add", Text: "Add it.", Attempt: "a1", MayExist: true})
+	// Then #101 is answered as the sub-task
 	if err != nil || got.Key != "acme/widgets#101" {
 		t.Errorf("CreateSubTask = %q, %v; want acme/widgets#101", got.Key, err)
 	}

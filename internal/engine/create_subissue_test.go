@@ -238,7 +238,8 @@ func TestCreateSubissue_FilesNothingWhenTheIssueWhoseAnswerWasLostWasClosedBefor
 	answers := createSubissueRun(t, f, subissueArgs("Add the label"), subissueArgs("Add the label"))
 
 	// Then the second answer names #20 as closed, and GitHub got one issue and no link
-	wantText := "#20 Add the label, created earlier for this task, is closed; it is not filed again."
+	wantText := "#20 Add the label, created earlier for this task, is closed; it is not filed again. " +
+		"Filing the task again creates a new issue."
 	if answers[1].IsError || answers[1].Content[0].Text != wantText {
 		t.Errorf("second answer = %+v, want %q", answers[1], wantText)
 	}

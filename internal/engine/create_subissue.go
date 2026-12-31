@@ -101,7 +101,9 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
 			return ToolResult{}, err
 		}
-		return closedSubissue(keyNumber(created.Key), in.Title), nil
+		closed := closedSubissue(keyNumber(created.Key), in.Title)
+		closed.Text += " Filing the task again creates a new issue."
+		return closed, nil
 	case errors.Is(err, ticket.ErrMayExist):
 		return refused("create_subissue could not confirm whether GitHub created the issue, so it may exist: " +
 			oneLine(err) + ". File the task again with the same title, which looks for that issue before creating one. " +
