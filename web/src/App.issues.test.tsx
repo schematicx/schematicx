@@ -238,10 +238,24 @@ describe("the Work items address", () => {
     // Then
     const banner = await screen.findByTestId("work-items-jira-error");
     expect(banner.textContent).toBe(
-      "Jira can’t be read, so new Jira tickets won’t be picked up (JIRA_AUTHORIZATION). To fix it, set JIRA_AUTHORIZATION to a valid Jira access.",
+      "Some or all Jira projects can’t be read, so new Jira tickets may not be picked up (JIRA_AUTHORIZATION). To fix it, set JIRA_AUTHORIZATION to a valid Jira access.",
     );
     await waitFor(() => expect(listed()).toHaveLength(ITEMS.length));
     expect(screen.queryByTestId("work-items-github-error")).toBeNull();
+  });
+
+  it("Given one Jira project's search rejected When #work-items opens Then the Jira banner names it without saying all intake stopped", async () => {
+    // Given
+    const jira = { ok: false, error: { tool: "Jira project ABC", fix: "check that the project is there" } };
+
+    // When
+    await openIssues("#work-items", ITEMS, { ok: true }, { jira });
+
+    // Then
+    const banner = await screen.findByTestId("work-items-jira-error");
+    expect(banner.textContent).toBe(
+      "Some or all Jira projects can’t be read, so new Jira tickets may not be picked up (Jira project ABC). To fix it, check that the project is there.",
+    );
   });
 
   it("Given Jira read When #work-items opens Then no Jira banner shows", async () => {

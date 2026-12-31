@@ -78,6 +78,7 @@ tickets.
   (`gh`, `GITHUB_TOKEN`, `github.com`) and `fix` says what fixes it. Such a failure ends the poll at once. `github`
   is ok again after a poll that reaches every repo without one, even when other things failed in it, such as a 404.
 - `jira` has the shape of `github`, for the last poll of Jira's tickets, and is `{ "ok": true }` when no Jira is polled.
+  It also names a project whose search Jira rejected, while the tickets of the other projects are still picked up.
 - `unreadableRepos` is always there: the repos, as `owner/repo` in the order of the configured repos, whose listing of
   labelled issues GitHub answered 404 in the last poll that reached every repo, as for a repo the token cannot see or a
   misspelled name; `[]` when none. A labelled issue in such a repo is never started. A 404 is about one repo, so it is

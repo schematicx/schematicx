@@ -97,7 +97,7 @@ function JiraError({ tool, fix }: { tool: string; fix: string }) {
     <div className="is-gh-error" role="alert" data-testid="work-items-jira-error">
       <span className="mark-fail" aria-hidden="true" />
       <span>
-        Jira can’t be read, so new Jira tickets won’t be picked up (<code>{tool}</code>). To fix it, {fix}.
+        Some or all Jira projects can’t be read, so new Jira tickets may not be picked up (<code>{tool}</code>). To fix it, {fix}.
       </span>
     </div>
   );

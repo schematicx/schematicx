@@ -1106,8 +1106,14 @@ func TestGetWorkItem_AnswersTheTicketOfAnItemFromJira(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /api/work-items/G-1 = %d %q, want 200", code, body)
 	}
-	want := `{"tracker":"jira","key":"ABC-7","url":"https://example.atlassian.net/browse/ABC-7"}`
-	if diff := cmp.Diff(want, string(rawItemKeys(t, body)["ticket"])); diff != "" {
+	var got map[string]string
+	if err := json.Unmarshal(rawItemKeys(t, body)["ticket"], &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"tracker": "jira", "key": "ABC-7", "url": "https://example.atlassian.net/browse/ABC-7",
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("ticket (-want +got):\n%s", diff)
 	}
 }
