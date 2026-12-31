@@ -48,7 +48,9 @@ started by a GitHub issue has the issue's repo from the start, and one a schedul
 - **The single-repo rule:** when the factory serves only one repo, a work item without one gets it before its run
   starts, so it runs in a worktree on its branch as any other.
 - **Read-only runs:** otherwise its run gets a temporary folder holding a checkout of each served repo at its origin's
-  default branch, as `<owner>/<repo>`, and no branch is made. The folder is removed when the run ends.
+  default branch, as `<owner>/<repo>`, and no branch is made. Each checkout has no remote, so nothing in it reaches the
+  runner's clone. The folder is removed when the run ends, also when `set_repo` gave the work item a repo first: by a
+  resumed turn, which then works in a worktree, or by a restart's recovery of the run.
 - **set_repo:** an agent at a station that lists `set_repo` records the repo, one of the served ones (see
   [Repo issue tools](definition.md#repo-issue-tools)). Its later stations work on a branch of that repo.
 - **The refusal:** a station that writes in a working copy or works on a pull request needs a repo (see

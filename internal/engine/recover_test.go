@@ -89,6 +89,29 @@ func TestRecover_RemovesTheRunsWorktreeFromTheClone(t *testing.T) {
 	}
 }
 
+func TestRecover_RemovesTheReadFolderOfARunWhoseWorkItemGotARepo(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 in acme/widgets with a run left running whose read folder, made before set_repo, is still there
+	f := newFixture(t, "")
+	startRunningRun(t, f)
+	read := workOf(t, f.engine).ReadPath(detail(t, f.store).Run.ID)
+	if err := os.MkdirAll(filepath.Join(read, "acme", "widgets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// When the engine recovers and its clean-ups have been tried
+	if err := f.engine.Recover(t.Context()); err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	f.engine.WaitForCleanups()
+
+	// Then the run's read folder is gone
+	if _, err := os.Stat(read); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat read folder = %v, want it gone", err)
+	}
+}
+
 func TestRecover_FailsARunWhoseWorktreeIsAlreadyGone(t *testing.T) {
 	t.Parallel()
 

@@ -1,9 +1,12 @@
 package engine_test
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -323,5 +326,43 @@ esac`)
 	}
 	if got, want := readNote(t, dir, "implement-start"), otherHead+" schematicx/G-1-spawn-implement-1"; got != want {
 		t.Errorf("implement started on %q, want %q", got, want)
+	}
+}
+
+func TestReply_RemovesTheReadFolderOfARunThatSetTheRepoBeforeItAskedAndResumedInAWorktree(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with no repo at plan, listing set_repo and ask_person, with two served repos, whose agent set the repo
+	// to acme/other, asked the person and waits with its read folder kept
+	f := twoReposWith(t, factory.Station{
+		Name: "plan", StartsOn: factory.StartsOn{Label: "ready"},
+		Tools: []factory.Tool{{Name: "Read"}, {Name: "set_repo"}, {Name: "ask_person"}},
+		Next:  factory.Next{Station: factory.End}, Prompt: "Choose the repo.",
+	})
+	askingClaude(t, f.engine, `if [ -n "$resume" ]; then
+  finish_ok
+else
+  tool set_repo '{"repo":"acme/other"}'
+  tool ask_person '{"question":"Which repo?"}'
+fi`)
+	parkG1(t, f)
+	read := workOf(t, f.engine).ReadPath(detail(t, f.store).Run.ID)
+	if _, err := os.Stat(read); err != nil {
+		t.Fatalf("read folder after parking: %v", err)
+	}
+
+	// When the person replies, the run resumes in a worktree of acme/other and finishes
+	if err := f.engine.Reply(t.Context(), "G", 1, "plan", 1, "That one.", nil); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	runOnce(t, f.engine)
+	f.engine.WaitForCleanups()
+
+	// Then the run is done and its read folder is gone
+	if d := detail(t, f.store); d.Run.Status != factory.RunDone {
+		t.Fatalf("run = %+v, want done", d.Run)
+	}
+	if _, err := os.Stat(read); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat read folder = %v, want it gone", err)
 	}
 }

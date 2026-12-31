@@ -980,6 +980,10 @@ func (r *Engine) Recover(ctx context.Context) error {
 	}
 	for _, rr := range running {
 		ref := factory.Ref(rr.Letter, rr.Number)
+		// The work item's repo may have been set after the run made its read folder, so it is removed whatever the repo.
+		if err := r.cleanUp(ctx, readFolderCleanup(ref, rr.ID)); err != nil {
+			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		}
 		if rr.ParentRunID != 0 {
 			if err := r.cleanUp(ctx, factory.Cleanup{
 				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, SpawnRunID: rr.ID,
@@ -992,12 +996,12 @@ func (r *Engine) Recover(ctx context.Context) error {
 			}
 			continue
 		}
-		folder := factory.Cleanup{Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true}
-		if rr.Repo == "" {
-			folder = factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: ref, RunID: rr.ID}
-		}
-		if err := r.cleanUp(ctx, folder); err != nil {
-			return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+		if rr.Repo != "" {
+			if err := r.cleanUp(ctx, factory.Cleanup{
+				Kind: factory.CleanupRemove, WorkItem: ref, Repo: rr.Repo, RunID: rr.ID, ClaimBranch: true,
+			}); err != nil {
+				return fmt.Errorf("recover run %d of %s: %w", rr.ID, ref, err)
+			}
 		}
 		w := factory.WorkItem{Letter: rr.Letter, Number: rr.Number, Repo: rr.Repo}
 		if err := r.end(ctx, rr.ID, w, RestartReason, nil); err != nil {
@@ -1559,13 +1563,18 @@ func (r *Engine) runAgent(ctx context.Context, runID int64, w factory.WorkItem, 
 		// A run held mid-run for a sign-in resumes its session in the same worktree once signed in.
 		heldInPlace := box.signInServer() != ""
 		// Not asked through act, so a removal that fails is tried again later and never holds the run's end up.
-		for _, c := range []factory.Cleanup{
+		cleanups := []factory.Cleanup{
 			{
 				Kind: factory.CleanupRelease, WorkItem: ref, Repo: w.Repo, RunID: runID, SpawnRunID: spawnRunID,
 				KeepWork: box.hasAsked() || keepsWork || heldInPlace,
 			},
 			{Kind: factory.CleanupReleaseTmp, WorkItem: ref, RunID: runID},
-		} {
+		}
+		// A resumed turn on a repo may follow one that made a read folder and called set_repo; it works in a worktree now.
+		if start.resume != nil && w.Repo != "" {
+			cleanups = append(cleanups, readFolderCleanup(ref, runID))
+		}
+		for _, c := range cleanups {
 			if err := r.cleanUpNow(ctx, storeCtx, c); err != nil {
 				log.Error("store a clean-up of the run's folders", "kind", c.Kind, "err", err)
 			}
@@ -1960,6 +1969,11 @@ func (r *Engine) addRunWorktree(ctx, runCtx context.Context, runID int64, w fact
 		}
 	}
 	return "", nil
+}
+
+// readFolderCleanup removes run runID's read folder, if it has one.
+func readFolderCleanup(ref string, runID int64) factory.Cleanup {
+	return factory.Cleanup{Kind: factory.CleanupRelease, WorkItem: ref, RunID: runID}
 }
 
 // addReadFolder has the runner check origin's default branch of every served repo out in run runID's read folder, for
