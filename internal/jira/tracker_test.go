@@ -519,6 +519,27 @@ func TestTracker_SetStateAnswersErrNoFittingMoveWithoutMovingWhenNoTransitionFit
 	}
 }
 
+func TestTracker_SetStateChoosesTheStatusNamedDoneOverAnEarlierOneOfItsCategory(t *testing.T) {
+	// Given ABC-1 in a to-do status, whose workflow offers Won't Do before Done, both of category done
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	done := jira.StatusCategory{Key: "done"}
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
+		{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
+		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+	}})
+
+	// When setting it done
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+	// Then Jira got the move to Done
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 31"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
 // refusingMoves is an API whose every transition Jira refuses with a 400.
 type refusingMoves struct{ jira.API }
 

@@ -50,3 +50,17 @@ const (
 	// WriteGivenUp is a write the tracker can never take, such as a state its workflow has no move to.
 	WriteGivenUp TicketWriteStatus = "given_up"
 )
+
+// TicketPullRequest is a work item's PR whose ticket lacks a write about it.
+type TicketPullRequest struct {
+	// Letter and Number name the work item.
+	Letter string
+	Number int
+	Repo   string
+	PR     int
+	URL    string
+	// NeedsComment is whether no comment with the PR's link was ever kept.
+	NeedsComment bool
+	// NeedsDone is whether the work item has ended, no move to done was ever kept and the PR was not read closed.
+	NeedsDone bool
+}

@@ -162,8 +162,9 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 	return adders
 }
 
-// SetState moves the issue with key (ABC-12) by the first transition its workflow offers to a status of change.State's
-// category that asks for no field. An issue already in that category or one further along (to do, in progress, done)
+// SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
+// that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
+// or else the first. An issue already in that category or one further along (to do, in progress, done)
 // is left as it is, so SetState never moves one back. When no transition fits, or Jira refuses the move with a 400, it
 // answers an error wrapping ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
 func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
@@ -187,18 +188,28 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	if err != nil {
 		return err
 	}
-	for _, t := range transitions {
-		if t.To.StatusCategory.Key != category || t.NeedsField {
-			continue
-		}
-		err := tr.api.Transition(ctx, key, t.ID)
-		if refused := (*StatusError)(nil); errors.As(err, &refused) && refused.Code == http.StatusBadRequest {
-			return fmt.Errorf("move %s to %s: %w: %w", key, t.To.Name, ticket.ErrNoFittingMove, err)
-		}
-		return err
+	fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
+		return t.To.StatusCategory.Key != category || t.NeedsField
+	})
+	if len(fitting) == 0 {
+		return fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
+			ticket.ErrNoFittingMove)
 	}
-	return fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category, ticket.ErrNoFittingMove)
+	move := fitting[0]
+	if i := slices.IndexFunc(fitting, func(t Transition) bool {
+		return strings.EqualFold(t.To.Name, usualNames[change.State])
+	}); i >= 0 {
+		move = fitting[i]
+	}
+	err = tr.api.Transition(ctx, key, move.ID)
+	if refused := (*StatusError)(nil); errors.As(err, &refused) && refused.Code == http.StatusBadRequest {
+		return fmt.Errorf("move %s to %s: %w: %w", key, move.To.Name, ticket.ErrNoFittingMove, err)
+	}
+	return err
 }
+
+// usualNames is the name Jira's own workflows give the status of each state a ticket is moved to.
+var usualNames = map[factory.State]string{factory.InProgress: "In Progress", factory.Done: "Done"}
 
 // stateOrder ranks the states in the order a ticket goes through them.
 var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, factory.Done: 2}

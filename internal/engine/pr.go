@@ -161,6 +161,16 @@ func callOpenPR(ctx context.Context, s ToolSet, args json.RawMessage) (ToolResul
 		return refused(fmt.Sprintf("open_pr: PR #%d of %s is %s, so no new PR is opened for it: %s", existing.Number,
 			target.branch, state, existing.URL)), nil
 	}
+	if existing == nil && box.ticketKey != "" {
+		// The branch may be from a version that named it after the ticket's title, which is private.
+		if want := factory.BranchFor(target.ref, box.ticketKey); target.branch != want {
+			return refused(fmt.Sprintf("open_pr: the branch %s is not named after the Jira ticket's key, so its name may "+
+				"hold the ticket's private text and it is not pushed. Commit your work, rename the branch with "+
+				"`git branch -m %s %s`, and end your turn with \"I stopped: the branch was renamed, retry this "+
+				"station.\" Do not call open_pr again in this run: only a new run may push the new name.",
+				target.branch, target.branch, want)), nil
+		}
+	}
 	if _, refusal := s.engine.push(ctx, target); refusal != "" {
 		return refused("open_pr: " + refusal), nil
 	}

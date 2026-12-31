@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -119,6 +120,35 @@ func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status fact
 	}
 	if err != nil {
 		return fmt.Errorf("keep the outcome of ticket write %d: %w", id, err)
+	}
+	return nil
+}
+
+// PullRequestsMissingTicketWrites returns the PRs of work items from tracker's tickets that lack a write to the ticket:
+// the comment with the PR's link, or, once the work item has ended, the move to done, oldest work item first.
+func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketPullRequest, error) {
+	rows, err := New(s.reader).PullRequestsMissingTicketWrites(ctx, tracker)
+	if err != nil {
+		return nil, fmt.Errorf("list the pull requests missing from %s tickets: %w", tracker, err)
+	}
+	prs := make([]factory.TicketPullRequest, 0, len(rows))
+	for _, row := range rows {
+		prs = append(prs, factory.TicketPullRequest{
+			Letter: row.Letter, Number: int(row.Number), Repo: row.Repo, PR: int(row.PrNumber), URL: row.PrUrl,
+			NeedsComment: row.NeedsComment != 0, NeedsDone: row.NeedsDone != 0,
+		})
+	}
+	return prs, nil
+}
+
+// SetPullRequestClosed keeps that PR pr of the work item letter-number is closed without a merge, so
+// PullRequestsMissingTicketWrites no longer answers it as needing done; SetPullRequest undoes it.
+func (s *Store) SetPullRequestClosed(ctx context.Context, letter string, number, pr int) error {
+	_, err := New(s.writer).SetPullRequestClosed(ctx, SetPullRequestClosedParams{
+		Letter: letter, Number: int64(number), PrNumber: sql.NullInt64{Int64: int64(pr), Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("keep PR #%d of %s closed: %w", pr, factory.Ref(letter, number), err)
 	}
 	return nil
 }

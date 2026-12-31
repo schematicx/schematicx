@@ -7,6 +7,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 )
 
 const addTicketCommentWrite = `-- name: AddTicketCommentWrite :exec
@@ -134,6 +135,82 @@ func (q *Queries) PendingTicketWrites(ctx context.Context, tracker string) ([]Pe
 		return nil, err
 	}
 	return items, nil
+}
+
+const pullRequestsMissingTicketWrites = `-- name: PullRequestsMissingTicketWrites :many
+SELECT letter, number, repo, pr_number, pr_url, needs_comment, needs_done
+FROM (
+    SELECT w.id, w.letter, w.number, w.repo, CAST(w.pr_number AS INTEGER) AS pr_number, CAST(w.pr_url AS TEXT) AS pr_url,
+        CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
+            WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = w.pr_url) AS INTEGER) AS needs_comment,
+        CAST(w.ended = 1 AND w.pr_closed = 0 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+            WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
+    FROM work_items w
+    JOIN tickets t ON t.id = w.ticket_id
+    WHERE t.tracker = ?1 AND w.pr_number > 0 AND w.pr_url != ''
+) prs
+WHERE needs_comment = 1 OR needs_done = 1
+ORDER BY id
+`
+
+type PullRequestsMissingTicketWritesRow struct {
+	Letter       string
+	Number       int64
+	Repo         string
+	PrNumber     int64
+	PrUrl        string
+	NeedsComment int64
+	NeedsDone    int64
+}
+
+func (q *Queries) PullRequestsMissingTicketWrites(ctx context.Context, tracker string) ([]PullRequestsMissingTicketWritesRow, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestsMissingTicketWrites, tracker)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PullRequestsMissingTicketWritesRow
+	for rows.Next() {
+		var i PullRequestsMissingTicketWritesRow
+		if err := rows.Scan(
+			&i.Letter,
+			&i.Number,
+			&i.Repo,
+			&i.PrNumber,
+			&i.PrUrl,
+			&i.NeedsComment,
+			&i.NeedsDone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setPullRequestClosed = `-- name: SetPullRequestClosed :execrows
+UPDATE work_items SET pr_closed = 1
+WHERE letter = ?1 AND number = ?2 AND pr_number = ?3
+`
+
+type SetPullRequestClosedParams struct {
+	Letter   string
+	Number   int64
+	PrNumber sql.NullInt64
+}
+
+func (q *Queries) SetPullRequestClosed(ctx context.Context, arg SetPullRequestClosedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setPullRequestClosed, arg.Letter, arg.Number, arg.PrNumber)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setTicketCommentDone = `-- name: SetTicketCommentDone :execrows

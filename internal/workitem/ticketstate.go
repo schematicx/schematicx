@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,10 +38,10 @@ type TicketWrites interface {
 }
 
 // SetTicketState sets w's ticket to change through tickets. A Jira ticket's write is kept in writes and tried at once,
-// unless RetryTicketWrites is sending writes's writes right now: one not tried or that fails stays pending for it, and
-// one whose workflow offers no fitting move is given up with one warning, so a later write of the same state that finds
-// it done or given up does nothing. Any other ticket is set as the Kotlin LabelMirror.move did: a failure is logged and
-// dropped, since the next move sets the state again.
+// unless RetryTicketWrites is sending writes's writes right now or an earlier state of the ticket is still pending: one
+// not tried or that fails stays pending for it, and one whose workflow offers no fitting move is given up with one
+// warning, so a later write of the same state that finds it done or given up does nothing. Any other ticket is set as
+// the Kotlin LabelMirror.move did: a failure is logged and dropped, since the next move sets the state again.
 // An error wrapping ticket.ErrUnsupported is a state the tracker cannot show and is not logged. A nil tickets, or a
 // work item with no ticket, does nothing; at is when the write is made.
 func SetTicketState(ctx context.Context, tickets StateSetter, writes TicketWrites, log *slog.Logger, w factory.WorkItem,
@@ -62,10 +63,24 @@ func SetTicketState(ctx context.Context, tickets StateSetter, writes TicketWrite
 		setOnce(ctx, tickets, log, w, change)
 		return
 	}
-	if kept.Status != factory.WritePending || !locked {
+	if kept.Status != factory.WritePending || !locked || waitsForEarlierState(ctx, writes, log, kept) {
 		return
 	}
 	tryWrite(ctx, tickets, writes, log, kept, change)
+}
+
+// waitsForEarlierState reports whether an earlier state write of w's ticket is still pending: a workflow may offer done
+// only from in progress, so w sent first could be given up. A list that cannot be read counts as one.
+func waitsForEarlierState(ctx context.Context, writes TicketWrites, log *slog.Logger, w factory.TicketWrite) bool {
+	pending, err := writes.PendingTicketWrites(ctx, w.Tracker)
+	if err != nil {
+		log.Error("list the earlier writes to a work item's ticket; trying its write at a later poll", "state", w.State,
+			"work_item", factory.Ref(w.Letter, w.Number), "ticket", w.Ticket, "err", err)
+		return true
+	}
+	return slices.ContainsFunc(pending, func(p factory.TicketWrite) bool {
+		return p.Kind == factory.TicketStateWrite && p.Ticket == w.Ticket && p.ID < w.ID
+	})
 }
 
 func setOnce(ctx context.Context, tickets StateSetter, log *slog.Logger, w factory.WorkItem, change ticket.StateChange) {
@@ -78,8 +93,8 @@ func setOnce(ctx context.Context, tickets StateSetter, log *slog.Logger, w facto
 }
 
 // RetryTicketWrites tries the pending writes to tickets of tracker again, the states through tickets and the comments
-// through comments, oldest first; a nil comments leaves the comments pending. A ticket whose write still fails keeps
-// its later writes for a later call, so each ticket's writes reach the tracker in order.
+// through comments, oldest first; a nil comments leaves the comments pending. A ticket whose state still fails keeps
+// its later states for a later call, so they reach the tracker in order; a failing comment holds back nothing.
 func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments TicketCommenter, writes TicketWrites,
 	log *slog.Logger, tracker string,
 ) error {
@@ -91,16 +106,13 @@ func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments Ticket
 	}
 	failed := map[string]bool{}
 	for _, w := range pending {
-		if failed[w.Ticket] {
-			continue
-		}
 		if w.Kind == factory.TicketCommentWrite {
-			if comments == nil || !tryComment(ctx, comments, writes, log, w) {
-				failed[w.Ticket] = true
+			if comments != nil {
+				tryComment(ctx, comments, writes, log, w)
 			}
 			continue
 		}
-		if w.Kind != factory.TicketStateWrite {
+		if w.Kind != factory.TicketStateWrite || failed[w.Ticket] {
 			continue
 		}
 		change := ticket.StateChange{State: w.State}

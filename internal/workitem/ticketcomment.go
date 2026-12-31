@@ -44,44 +44,45 @@ func CommentOnTicket(ctx context.Context, comments TicketCommenter, writes Ticke
 	tryComment(ctx, comments, writes, log, kept)
 }
 
-// tryComment sends the comment w and keeps its outcome, reporting whether it is no longer pending. A comment marked
-// sent may have reached the tracker without its answer, so it is looked for on the ticket first and posted again only
-// when it is not there; it is marked sent before every POST.
+// tryComment sends the comment w and keeps its outcome. A comment marked sent may have reached the tracker without its
+// answer, so it is looked for on the ticket first and posted again only when it is not there; it is marked sent before
+// every POST.
 func tryComment(ctx context.Context, comments TicketCommenter, writes TicketWrites, log *slog.Logger,
 	w factory.TicketWrite,
-) bool {
+) {
 	log = log.With("work_item", factory.Ref(w.Letter, w.Number), "ticket", w.Ticket, "link", w.Link)
 	if w.Sent {
 		id, err := comments.OwnComment(ctx, w.Ticket, w.Link)
 		if err != nil {
-			return keepCommentFailure(ctx, writes, log, w, err)
+			keepCommentFailure(ctx, writes, log, w, err)
+			return
 		}
 		if id != "" {
-			return keepCommentDone(ctx, writes, log, w, id)
+			keepCommentDone(ctx, writes, log, w, id)
+			return
 		}
 	}
 	if err := writes.MarkTicketWriteSent(ctx, w.ID); err != nil {
 		log.Error("mark a comment on a work item's ticket sent; trying it again at a later poll", "err", err)
-		return false
+		return
 	}
 	id, err := comments.PostComment(ctx, w.Ticket, w.Text)
 	if err != nil {
-		return keepCommentFailure(ctx, writes, log, w, err)
+		keepCommentFailure(ctx, writes, log, w, err)
+		return
 	}
-	return keepCommentDone(ctx, writes, log, w, id)
+	keepCommentDone(ctx, writes, log, w, id)
 }
 
-func keepCommentDone(ctx context.Context, writes TicketWrites, log *slog.Logger, w factory.TicketWrite, id string) bool {
+func keepCommentDone(ctx context.Context, writes TicketWrites, log *slog.Logger, w factory.TicketWrite, id string) {
 	if err := writes.SetTicketCommentDone(ctx, w.ID, id); err != nil {
 		log.Error("keep a comment on a work item's ticket done", "comment", id, "err", err)
-		return false
 	}
-	return true
 }
 
 func keepCommentFailure(ctx context.Context, writes TicketWrites, log *slog.Logger, w factory.TicketWrite,
 	err error,
-) bool {
+) {
 	status := factory.WritePending
 	if errors.Is(err, ticket.ErrUnsupported) {
 		status = factory.WriteGivenUp
@@ -91,5 +92,4 @@ func keepCommentFailure(ctx context.Context, writes TicketWrites, log *slog.Logg
 	if err := writes.SetTicketWriteOutcome(ctx, w.ID, status, err.Error()); err != nil {
 		log.Error("keep the outcome of a comment on a work item's ticket", "err", err)
 	}
-	return status != factory.WritePending
 }

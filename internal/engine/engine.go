@@ -49,6 +49,12 @@ var errFinished = errors.New("the agent called finish")
 type Store interface {
 	// TicketWrites keeps the writes to Jira tickets until Jira takes them.
 	workitem.TicketWrites
+	// PullRequestsMissingTicketWrites returns the PRs of work items from tracker's tickets that lack the comment with
+	// the PR's link or, once the work item has ended, the move to done.
+	PullRequestsMissingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketPullRequest, error)
+	// SetPullRequestClosed keeps that PR pr of the work item letter-number is closed without a merge, so its ticket's
+	// move to done is no longer missing.
+	SetPullRequestClosed(ctx context.Context, letter string, number, pr int) error
 	// WorkItem returns the work item letter-number.
 	WorkItem(ctx context.Context, letter string, number int) (factory.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.

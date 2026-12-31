@@ -2,8 +2,10 @@ package workitem_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/schematicx/schematicx/internal/jira/jiratest"
 	"github.com/schematicx/schematicx/internal/sqlite"
 	"github.com/schematicx/schematicx/internal/sqlite/sqlitetest"
+	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
@@ -197,6 +200,75 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 		t.Errorf("transition POSTs (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"ABC-7 in_progress", "ABC-7 done"}, pendingJiraWrites(t, s)); diff != "" {
+		t.Errorf("pending writes (-want +got):\n%s", diff)
+	}
+}
+
+func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending in progress write, in a Jira offering done only from in progress
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s, "ABC-7")
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+		t.Fatal(err)
+	}
+	api := &stepwiseJira{API: &jiratest.API{}}
+	api.Put("ABC-7", "alice")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	log := slog.New(slog.DiscardHandler)
+
+	// When setting G-1's ticket done, and then retrying the pending writes
+	workitem.SetTicketState(t.Context(), tracker, s, log, w,
+		ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, pollTime)
+	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ABC-7 went in progress and then done, and no write is pending
+	if diff := cmp.Diff([]string{"ABC-7 21", "ABC-7 31"}, api.Posted()); diff != "" {
+		t.Errorf("transition POSTs (-want +got):\n%s", diff)
+	}
+	if got := api.Category("ABC-7"); got != "done" {
+		t.Errorf("ABC-7 in category %q, want done", got)
+	}
+	if got := pendingJiraWrites(t, s); len(got) != 0 {
+		t.Errorf("pending writes = %v, want none", got)
+	}
+}
+
+// stepwiseJira offers an issue only the move to the category after its own.
+type stepwiseJira struct{ *jiratest.API }
+
+func (j *stepwiseJira) Transitions(_ context.Context, key string) ([]jira.Transition, error) {
+	next := map[string]string{"new": "indeterminate", "indeterminate": "done"}[j.Category(key)]
+	return slices.DeleteFunc(jiratest.Workflow(), func(t jira.Transition) bool {
+		return t.To.StatusCategory.Key != next
+	}), nil
+}
+
+func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending comment that Jira refuses with a 403, and a later pending done write
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s, "ABC-7")
+	if _, err := s.AddTicketCommentWrite(t.Context(), "G", w.Number, prLink, prComment, pollTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.Done, pollTime); err != nil {
+		t.Fatal(err)
+	}
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice")
+	api.AnswerNextComments(jiratest.Answer{Err: &jira.StatusError{
+		Method: http.MethodPost, Path: "/rest/api/3/issue/ABC-7/comment", Code: http.StatusForbidden,
+	}})
+
+	// When retrying the pending writes
+	retryJiraWrites(t, api, s)
+
+	// Then ABC-7 is done and only the comment, which has no state, stays pending
+	if got := api.Category("ABC-7"); got != "done" {
+		t.Errorf("ABC-7 in category %q, want done", got)
+	}
+	if diff := cmp.Diff([]string{"ABC-7 "}, pendingJiraWrites(t, s)); diff != "" {
 		t.Errorf("pending writes (-want +got):\n%s", diff)
 	}
 }

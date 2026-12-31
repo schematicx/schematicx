@@ -328,6 +328,7 @@ type WorkItem struct {
 	PrReviews      sql.NullString
 	PrReviewsFinal int64
 	WaitServer     string
+	PrClosed       int64
 }
 
 type WorkItemHistory struct {

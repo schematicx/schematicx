@@ -916,6 +916,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("check waits", "err", err)
 		}
+		engine.MirrorPullRequestsOnTickets(ctx)
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	workItems.UnreadableRepos = poller.UnreadableRepos

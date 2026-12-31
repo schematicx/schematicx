@@ -238,6 +238,8 @@ type workflowJira struct {
 	category   string
 	categories []string
 	comments   []map[string]any
+	// done is closed at the first move to Done.
+	done chan struct{}
 }
 
 func (j *workflowJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -291,6 +293,9 @@ func (j *workflowJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		j.category = map[string]string{"21": "indeterminate", "31": "done"}[body.Transition.ID]
+		if j.category == "done" && !slices.Contains(j.categories, "done") {
+			close(j.done)
+		}
 		j.categories = append(j.categories, j.category)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -371,7 +376,7 @@ func TestThreePrograms_AJiraTicketGoesInProgressGetsItsPRsLinkOnceAndEndsDone(t 
 	clone := gitClone(t)
 	home := t.TempDir()
 	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
-	jiraFake := &workflowJira{}
+	jiraFake := &workflowJira{done: make(chan struct{})}
 	jiraServer := httptest.NewServer(jiraFake)
 	t.Cleanup(jiraServer.Close)
 	site := jiraServer.URL
@@ -416,18 +421,13 @@ finish_ok; cat '`+stream+"'")
 
 	// When the engine admits ABC-7 as M-1 and runs it until it ends and ABC-7 is done
 	cookie := signInCookie(t, engine, token)
-	deadline := time.Now().Add(45 * time.Second)
-	for {
+	select {
+	case <-jiraFake.done:
+	case <-time.After(45 * time.Second):
 		categories, _ := jiraFake.passed()
-		if slices.Contains(categories, "done") {
-			break
-		}
-		if time.Now().After(deadline) {
-			_, unknown := fakeGitHub.recorded()
-			t.Fatalf("ABC-7 went through %v and is not done; M-1 reads %+v; GitHub got unknown requests %v",
-				categories, getDetail(t, engine, cookie), unknown)
-		}
-		time.Sleep(10 * time.Millisecond)
+		_, unknown := fakeGitHub.recorded()
+		t.Fatalf("ABC-7 went through %v and is not done; M-1 reads %+v; GitHub got unknown requests %v",
+			categories, getDetail(t, engine, cookie), unknown)
 	}
 
 	// Then M-1 is done, ABC-7 went in progress and then done, and it has one comment, linking to PR #5
