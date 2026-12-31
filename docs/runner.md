@@ -27,7 +27,8 @@ the same way with that runner's reason. A turn's job waiting when its runner ann
 is not given to it: `Engine.TakeJob` ends the job instead, and the run fails with `runner <holder> cannot run Codex: …`.
 A run holds its place from its start to its end, so a run waiting for a reply or for its spawns holds none. Each of its turns' jobs
 goes to that runner only: `Engine.TakeJob` gives a holder only the jobs of runs holding its places. The places live in
-the engine's memory, so after a restart each runner announces itself again.
+the engine's memory, so each runner announces itself again every 30 seconds (`Local.AnnounceEvery`), draining once it
+drains, and a restarted engine learns its places from the next one, counting the places of the runs it went on with.
 
 A runner that is going away announces itself draining (`Announcement.Draining`), with its places as before. While it
 drains it counts as having no free place: no new run takes one of its places, not even a run of a work item whose
