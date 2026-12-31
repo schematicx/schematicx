@@ -162,7 +162,7 @@ func trySending(writes TicketWrites) (unlock func(), locked bool) {
 	return lock.Unlock, true
 }
 
-// promptTries is how many tries of a write are made one each poll round; later ones wait twice as long each time, up to
+// promptTries is how many failures of a write it takes before it waits for its next try, twice as long each time, up to
 // maxRetryWait, so that a write Jira keeps refusing, as without a permission, is neither lost nor sent and logged each
 // round.
 const (

@@ -249,12 +249,17 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
 
 The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
 
-A write Jira does not take, such as one failing on a network error or for want of a permission, is kept in the store and
-tried again, and the work goes on without it: neither a run nor the admission of other tickets waits for it. The first
-five tries are made one each poll round, and later ones wait two minutes, then twice as long each time, up to an hour.
-Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits for a pending In progress; a
-failing comment holds back no move. A comment whose answer was lost is looked for on the ticket, among the comments of
-the gateway's account, before it is sent again, so it is posted once.
+Each write is kept in the store and then tried once on the spot, unless another write is being sent just then or an
+earlier move of the ticket is still pending. The admission, `open_pr` or merge that makes the write waits for that one
+try, until Jira answers or its requests time out, and then goes on whatever the outcome. A write Jira did not take, such
+as one failing on a network error or for want of a permission, stays in the store. A loop of its own, beside the polls
+and as often as they are, tries the pending writes again, so no run and no admission waits for a write to succeed. Up to
+its fifth failure a write is due again at once: at the loop's next round, or earlier when the engine makes the same
+write again. After the fifth it waits two minutes, then twice as long after each further failure, up to an hour.
+
+Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
+for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
+ticket, among the comments of the gateway's account, before it is sent again, so it is posted once.
 
 Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
