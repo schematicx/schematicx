@@ -102,7 +102,8 @@ with an error the engine reads as `*gateway.MergeNotAllowedError`.
 
 On `listen` the gateway serves runners, and only:
 
-- its copies of the repos under `/git/`, to a granted run's key, as in [engine.md](engine.md#the-gateway);
+- its copies of the repos under `/git/`, to a granted run's key, which fetches and hands commits in, or to the key of a
+  live read grant, which only fetches the one repo it is for, as in [engine.md](engine.md#the-gateway);
 - the runner API under `/runner/v1/` and the agents' MCP calls under `/mcp/`, passed on to `engine` with their path,
   query, body and headers unchanged, the caller's `Authorization` among them. When the engine cannot be reached at
   all, the call answers 503 with `Schematicx-Not-Taken`, as nothing of it reached the engine, so a runner's relay holds

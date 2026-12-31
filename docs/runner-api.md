@@ -8,8 +8,8 @@ reach the engine.
 A runner of its own reaches the API through `schematicx gateway start` ([gateway.md](gateway.md)), which passes
 `/runner/v1/` and the agents' `/mcp/` calls on to the engine unchanged and serves its copies of the repos at the same
 address, under `/git/`, so a runner fetches its code from and hands its commits in to the one address. `schematicx
-start` serves the copies at the engine's address instead. A request under `/git/` needs a granted run's key, or the
-runner's own for a fetch, as the gateway asks.
+start` serves the copies at the engine's address instead. A request under `/git/` needs a granted run's key, or for
+a fetch the runner's own or a live read grant's for that repo, as the gateway asks.
 
 The engine side is `httpapi.RunnerAPI` (`internal/httpapi/runner.go`). The client is `runner.Client`
 (`internal/runner/client.go`). The bodies are defined in `internal/runner/protocol.go`.

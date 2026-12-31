@@ -197,12 +197,14 @@ func TestEnd_MeasuresAPullRequestMergedSinceTheClonesLastFetch(t *testing.T) {
 			// When G-1's agent finishes and G-1 moves to end
 			runOnce(t, f.engine)
 
-			// Then #7 is measured at its squash commit, with no failed fetch logged
+			// Then #7 is measured at its squash commit, with no failed grant or fetch logged
 			if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
 				t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
 			}
-			if strings.Contains(logs.String(), "fetch the default branch") {
-				t.Errorf("logs hold a failed fetch:\n%s", logs.String())
+			for _, failure := range []string{"grant a read", "fetch the default branch"} {
+				if strings.Contains(logs.String(), failure) {
+					t.Errorf("logs hold %q:\n%s", failure, logs.String())
+				}
 			}
 		})
 	}
@@ -293,15 +295,19 @@ func (refusingReads) GrantRead(context.Context, string, time.Time) (string, stri
 	return "", "", errors.New("no gateway took the job")
 }
 
-// timedReads is a Remote that keeps until when its last read was granted and how long its last EndRead call may take.
+// timedReads is a Remote that keeps until when its last read was granted and how long its last GrantRead and EndRead
+// calls may take, 0 for no limit.
 type timedReads struct {
 	engine.Remote
-	until    time.Time
-	endLimit time.Duration
+	until                time.Time
+	grantLimit, endLimit time.Duration
 }
 
 func (r *timedReads) GrantRead(ctx context.Context, repo string, until time.Time) (string, string, error) {
 	r.until = until
+	if deadline, ok := ctx.Deadline(); ok {
+		r.grantLimit = time.Until(deadline)
+	}
 	return r.Remote.GrantRead(ctx, repo, until)
 }
 
@@ -312,10 +318,10 @@ func (r *timedReads) EndRead(ctx context.Context, id string) error {
 	return r.Remote.EndRead(ctx, id)
 }
 
-func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsActions(t *testing.T) {
+func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsAction(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1, whose run ended, with PR #7, and measure actions of up to a minute, each of two asked at most twice
+	// Given G-1, whose run ended, with PR #7, and a measure action of up to a minute, asked at most twice
 	f := newSeparateProgramsFixture(t)
 	setPR(t, f, 7)
 	endRunOfG1(t, f)
@@ -329,13 +335,63 @@ func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsActions(t *testi
 		t.Fatalf("measure: %v", err)
 	}
 
-	// Then the read is granted for at least the four minutes the actions may take
-	if got := reads.until.Sub(asked); got < 4*time.Minute {
-		t.Errorf("read granted for %v, want at least 4m", got)
+	// Then the read is granted for at least the two minutes the action may take
+	if got := reads.until.Sub(asked); got < 2*time.Minute {
+		t.Errorf("read granted for %v, want at least 2m", got)
 	}
 }
 
-func TestMeasurePullRequest_DoesNotWaitLongForAGatewayThatIsAwayToEndTheRead(t *testing.T) {
+func TestMeasurePullRequest_FetchesAfterACleanupHeldItBackPastAReadKeysTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7 squash-merged on origin's main, a runner with no key of its own, and a
+	// clean-up of G-1 the runner has taken and not answered
+	f := newSeparateProgramsFixture(t)
+	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	held, release := releaser(t)
+	gate := newGatedActions(f.engine)
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionReleaseTmp {
+			return held
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	runID, _, err := f.store.LatestRunOfPullRequest(t.Context(), "acme/widgets", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := factory.Cleanup{Kind: factory.CleanupReleaseTmp, WorkItem: "G-1", RunID: runID}
+	if _, err := f.store.AddCleanup(t.Context(), cleanup, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, gate.taken, "take of the clean-up")
+	asked := make(chan string, 1)
+	f.engine.AfterActionAsked(func(ref string) { asked <- ref })
+
+	// When measuring #7 waits for the clean-up until every read key given by then has expired
+	measured := make(chan error, 1)
+	go func() { measured <- f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7) }()
+	receive(t, asked, "measure action")
+	f.gateway.expireReads(t)
+	release()
+
+	// Then #7 is measured at its squash commit, which only a fetch brings into the clone
+	if err := receive(t, measured, "end of measuring"); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}
+
+func TestMeasurePullRequest_DoesNotWaitLongForAGatewayThatIsAway(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1, whose run ended, with PR #7, and the default time limits
@@ -350,9 +406,11 @@ func TestMeasurePullRequest_DoesNotWaitLongForAGatewayThatIsAwayToEndTheRead(t *
 		t.Fatalf("measure: %v", err)
 	}
 
-	// Then ending the read may take under a minute, as a shutdown waits for it
-	if reads.endLimit <= 0 || reads.endLimit > time.Minute {
-		t.Errorf("time limit of ending the read = %v, want one of at most 1m", reads.endLimit)
+	// Then granting and ending the read may each take at most a minute, as measuring and a shutdown wait for them
+	for call, limit := range map[string]time.Duration{"granting": reads.grantLimit, "ending": reads.endLimit} {
+		if limit <= 0 || limit > time.Minute {
+			t.Errorf("time limit of %s the read = %v, want one of at most 1m", call, limit)
+		}
 	}
 }
 

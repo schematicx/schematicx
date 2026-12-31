@@ -161,12 +161,15 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 		return err
 	}
 	measure := func(req runner.MeasureRequest) (runner.Measured, error) {
-		answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req})
+		endRead := func() {}
+		defer func() { endRead() }()
+		answer, err := r.actOnTurn(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req},
+			func(asked *runner.ActionRequest) {
+				asked.Measure.Authorization, endRead = r.grantMeasureRead(ctx, repo)
+			})
 		return answer.Measured, failed(answer, err)
 	}
-	authorization, endRead := r.grantMeasureRead(ctx, repo)
-	defer endRead()
-	req := runner.MeasureRequest{Repo: repo, Numbers: numbers, Authorization: authorization}
+	req := runner.MeasureRequest{Repo: repo, Numbers: numbers}
 	measured, err := measure(req)
 	if err != nil {
 		return err
@@ -209,20 +212,19 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 // away, and StopMeasures waits for the end at shutdown.
 const readGrantLimit = 15 * time.Second
 
-// measureAsks is how often measureRepo's action can be asked: twice when origin/HEAD is not set, each tried twice by act.
-const measureAsks = 4
-
-// grantMeasureRead is the Authorization of a key that may fetch repo alone for as long as measuring it may take, and
-// the function that ends it. When the gateway grants none, the Authorization is "" and the runner fetches with its own
-// key, if it has one.
+// grantMeasureRead is the Authorization of a key that may fetch repo alone for as long as the tries of one measure
+// action may take, and the function that ends it. When the gateway grants none, the Authorization is "" and the runner
+// fetches with its own key, if it has one.
 func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
 	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
 	defer cancel()
 	// The gateway ends the grant by its own clock, so until is read from it and not from r.now.
-	until := time.Now().Add(readGrantLimit + measureAsks*r.actionLimit(runner.ActionMeasureMerged))
+	until := time.Now().Add(readGrantLimit + readOnlyTries*r.actionLimit(runner.ActionMeasureMerged))
 	id, authorization, err := r.remote().GrantRead(grantCtx, repo, until)
 	if err != nil {
-		r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)
+		if ctx.Err() == nil {
+			r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)
+		}
 		return "", func() {}
 	}
 	return authorization, func() {

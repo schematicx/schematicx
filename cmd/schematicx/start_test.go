@@ -40,6 +40,8 @@ import (
 type startResult struct {
 	code           int
 	stdout, stderr string
+	// log is what the logger got, where the helper that ran the program keeps it.
+	log string
 }
 
 // startOnFreePort runs start's server for home on a listener at 127.0.0.1:0 and returns its base URL, a function that
@@ -92,8 +94,9 @@ func startOnListener(t *testing.T, opts startOptions, listener net.Listener) (st
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	var out, errOut bytes.Buffer
+	var log lockedBuffer
 	done := make(chan int, 1)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.NewTextHandler(&log, nil))
 	go func() {
 		done <- serveHome(ctx, opts, func(string) (net.Listener, error) { return listener, nil },
 			&out, &errOut, logger)
@@ -102,7 +105,7 @@ func startOnListener(t *testing.T, opts startOptions, listener net.Listener) (st
 		cancel()
 		code := <-done
 		_ = listener.Close()
-		return startResult{code: code, stdout: out.String(), stderr: errOut.String()}
+		return startResult{code: code, stdout: out.String(), stderr: errOut.String(), log: log.String()}
 	})
 	t.Cleanup(func() { stop() })
 	return "http://" + listener.Addr().String(), stop

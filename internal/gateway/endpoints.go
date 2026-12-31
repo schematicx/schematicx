@@ -107,7 +107,7 @@ var subissueTools = []string{
 // endpoints are every endpoint the gateway answers. The engine alone reads tickets, issues, Jira and PRs for scheduling and
 // waiting, sets labels, closes and reopens issues, reads logins and grants runs; what a run's tools do is open to runs
 // too, in a run's name, each within the tools and scope its grant covers, and git's copies to a run's git key alone,
-// but for the runner's own fetches.
+// but for the fetches of the runner's own key and of read grants.
 func (s *Server) endpoints() []endpoint {
 	const repo = "/gateway/v1/repos/{owner}/{repo}"
 	const git = GitPrefix + "{owner}/{repo}"

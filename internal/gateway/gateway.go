@@ -222,17 +222,17 @@ func NewClient(key string, jobs http.RoundTripper) *Client {
 }
 
 // GitPrefix is where the Server serves its copies of the repos, as Copies.Handler does, at
-// <GitPrefix><owner>/<repo>.git/. A fetch or push there needs a granted run's key, or a fetch the runner's own,
-// never the gateway's.
+// <GitPrefix><owner>/<repo>.git/. A push there needs a granted run's key; a fetch needs one, the runner's own
+// or a live read grant's for that repo. The gateway's own key opens neither.
 const GitPrefix = "/git/"
 
 // Copies are s's copies of the repos.
 func (s *Server) Copies() *Copies { return s.copies }
 
 // ServeHTTP is the gateway's listener. It answers 421 to a request whose Host is not localhost or a loopback address,
-// and serves only the copies under GitPrefix, to a granted run's key or the runner's own; anything else, the engine's
-// calls under /gateway/v1/ among them, is refused with 403 before it reaches a handler, since those come only as jobs
-// Pull takes.
+// and serves only the copies under GitPrefix, to a granted run's key, or for a fetch the runner's own or a live read
+// grant's for that repo; anything else, the engine's calls under /gateway/v1/ among them, is refused with 403
+// before it reaches a handler, since those come only as jobs Pull takes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A web page that rebinds its own name to this machine would otherwise read the repos through it.
 	if !isLoopbackHost(r.Host) {

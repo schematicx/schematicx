@@ -16,6 +16,9 @@ import (
 // actions longRunning names, which have DefaultTimeLimit.
 const DefaultActionLimit = 10 * time.Minute
 
+// readOnlyTries is how often act asks a read-only action that is not answered in time.
+const readOnlyTries = 2
+
 // ErrOutcomeUnknown is the error of a changing action whose runner did not answer in time.
 var ErrOutcomeUnknown = errors.New("no answer came in time, so the action may or may not have been carried out")
 
@@ -213,6 +216,14 @@ func (r *Engine) actionLimit(kind runner.ActionKind) time.Duration {
 func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.ActionRequest) (runner.ActionAnswer,
 	error,
 ) {
+	return r.actOnTurn(ctx, ref, runID, req, func(*runner.ActionRequest) {})
+}
+
+// actOnTurn is act, with onTurn filling in req once it is req's turn, before its first try: what expires, such as a key,
+// must not start running while req waits for ref's earlier actions, a wait with no limit of its own.
+func (r *Engine) actOnTurn(ctx context.Context, ref string, runID int64, req runner.ActionRequest,
+	onTurn func(req *runner.ActionRequest),
+) (runner.ActionAnswer, error) {
 	if r.afterActionAsked != nil {
 		r.afterActionAsked(ref)
 	}
@@ -235,9 +246,10 @@ func (r *Engine) act(ctx context.Context, ref string, runID int64, req runner.Ac
 			release()
 		}()
 	}()
+	onTurn(&req)
 	tries := 1
 	if readOnly(req.Kind) {
-		tries = 2
+		tries = readOnlyTries
 	}
 	for range tries {
 		var answer runner.ActionAnswer

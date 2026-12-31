@@ -27,10 +27,11 @@ const requestSlack = 1 << 20
 
 // handler serves git's smart HTTP protocol for the copies under /<owner>/<repo>.git/ of the repos Config.URL names a
 // place for, answering 404 for any other without reaching GitHub. It serves only a request whose caller
-// Server.ServeHTTP let in: a run whose live grant (GrantRun) is for the repo, or for a fetch the runner itself; any
-// other is answered 403, or 428 for a run the gateway holds no grant for and knows of no end of, before anything reaches
-// GitHub. A fetch first brings the copy up to date from GitHub and is answered 503 when GitHub cannot be reached. A push
-// may only create or move refs under refs/runs/<run id>/; anything else is answered 403.
+// Server.ServeHTTP let in: a run whose live grant (GrantRun) is for the repo, or for a fetch the runner itself or
+// a live read grant (GrantRead) for the repo; any other is answered 403, or 428 for a run the gateway holds no grant for
+// and knows of no end of, before anything reaches GitHub. A fetch first brings the copy up to date from GitHub and is
+// answered 503 when GitHub cannot be reached. A push may only create or move refs under refs/runs/<run id>/; anything
+// else is answered 403.
 func (g *Copies) handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }

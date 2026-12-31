@@ -46,6 +46,8 @@ type testGateway struct {
 	receives int
 	// reads are the Authorizations of the read grants GrantRead gave, in order.
 	reads []string
+	// readIDs are the ids of those read grants.
+	readIDs []string
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
@@ -233,6 +235,7 @@ func (g *testGateway) GrantRead(ctx context.Context, repo string, until time.Tim
 	if err == nil {
 		g.mu.Lock()
 		g.reads = append(g.reads, authorization)
+		g.readIDs = append(g.readIDs, id)
 		g.mu.Unlock()
 	}
 	return id, authorization, err
@@ -240,6 +243,19 @@ func (g *testGateway) GrantRead(ctx context.Context, repo string, until time.Tim
 
 func (g *testGateway) EndRead(ctx context.Context, id string) error {
 	return g.copies().EndRead(ctx, id)
+}
+
+// expireReads has the keys of the read grants GrantRead gave so far refused, as when their time ran out.
+func (g *testGateway) expireReads(t *testing.T) {
+	t.Helper()
+	g.mu.Lock()
+	ids := slices.Clone(g.readIDs)
+	g.mu.Unlock()
+	for _, id := range ids {
+		if err := g.EndRead(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // readsGranted are the Authorizations of the read grants GrantRead gave, in order.
