@@ -111,3 +111,38 @@ func TestPollOnce_AdmitsATicketListedTwiceOnce(t *testing.T) {
 		t.Errorf("admitted tickets (-want +got):\n%s", diff)
 	}
 }
+
+func TestPollOnce_AdmitsAScopesTicketAsAWorkItemOfTheRepoItsScopeNames(t *testing.T) {
+	// Given a poller of scope ABC, whose work is done in acme/widgets, and ABC#3 labelled factory:g and ready by alice
+	f := newPoller(t, &fakeGitHub{})
+	tracker := &trackertest.Memory{}
+	err := tracker.Put(factory.Ticket{
+		Tracker: "jira", Key: "ABC#3", Title: "Ticket 3", CreatedAt: issueCreated, State: factory.ToDo,
+		Labels: []string{"factory:g", "ready"},
+	}, map[string]string{"factory:g": "alice", "ready": "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.poller.Tracker = tracker
+	f.poller.Trust = github.NewTrust("alice", nil)
+	f.poller.Repos = []string{"ABC"}
+	f.poller.RepoOf = map[string]string{"ABC": "acme/widgets"}
+
+	// When polling once
+	if err := f.poller.PollOnce(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ABC#3 is admitted as a work item of acme/widgets
+	items, err := f.store.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range items {
+		got = append(got, w.Repo+" "+w.Ticket.Tracker+" "+w.Ticket.Key)
+	}
+	if diff := cmp.Diff([]string{"acme/widgets jira ABC#3"}, got); diff != "" {
+		t.Errorf("work items (-want +got):\n%s", diff)
+	}
+}

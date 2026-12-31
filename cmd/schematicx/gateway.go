@@ -150,7 +150,11 @@ func serveGateway(ctx context.Context, opts gatewayOptions, listen func(addr str
 		return 1
 	}
 	defer unlock()
-	gw, err := gateway.New(gateway.Tokens{GitHubURL: opts.gitHubURL, MainEnv: settings.TokenEnv}, gateway.Settings{
+	tokens := gateway.Tokens{GitHubURL: opts.gitHubURL, MainEnv: settings.TokenEnv}
+	if settings.Jira != nil {
+		tokens.JiraSite, tokens.JiraEnv = settings.Jira.Site, settings.Jira.TokenEnv
+	}
+	gw, err := gateway.New(tokens, gateway.Settings{
 		Identities: settings.Identities, IdentityOrder: settings.IdentityOrder, MayMerge: settings.MayMerge,
 		Repos: settings.Repos, EngineKey: key, JobGrace: gatewayDrain,
 	}, gatewayFolderCopies(dir, settings.Repos, opts), logger)

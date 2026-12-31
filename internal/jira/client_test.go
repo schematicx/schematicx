@@ -1,0 +1,145 @@
+package jira_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/schematicx/schematicx/internal/jira"
+)
+
+func TestClient_WaitsOutA429ForItsRetryAfterAndTriesAgain(t *testing.T) {
+	// Given a Jira that answers the first read of myself 429 with Retry-After: 1, and the second with an account
+	var mu sync.Mutex
+	var asked []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		asked = append(asked, time.Now())
+		first := len(asked) == 1
+		mu.Unlock()
+		if first {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		writeJSON(w, map[string]string{"accountId": "acc-1"})
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+
+	// When reading the access's account
+	got, err := client.Myself(t.Context())
+
+	// Then it answers the account, asked twice with at least a second between the two
+	if err != nil || got != "acc-1" {
+		t.Fatalf("Myself = %q, %v; want acc-1", got, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 2 || asked[1].Sub(asked[0]) < time.Second {
+		t.Errorf("asked at %v, want twice, a second apart", asked)
+	}
+}
+
+func TestClient_StopsWaitingOutA429WhenItsContextEnds(t *testing.T) {
+	// Given a Jira that answers every request 429 with Retry-After: 60
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+
+	// When reading the access's account within 100ms
+	_, err := client.Myself(ctx)
+
+	// Then it fails with the 429 and the context's end
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusTooManyRequests || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Myself = %v, want the 429 and context.DeadlineExceeded", err)
+	}
+}
+
+func TestClient_FailsWithATimeoutWhenJiraDoesNotAnswerInTime(t *testing.T) {
+	// Given a Jira that never answers, and a client allowing 50ms per request
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	client := jira.NewClient(server.URL, fakeAuthorization)
+	client.Timeout = 50 * time.Millisecond
+
+	// When reading an issue
+	_, err := client.GetIssue(t.Context(), "ABC-1")
+
+	// Then it fails with a timeout, without the access in its text
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("GetIssue = %v, want an error wrapping context.DeadlineExceeded", err)
+	}
+	if err != nil && strings.Contains(err.Error(), fakeAuthorization) {
+		t.Errorf("error %q holds the access", err)
+	}
+}
+
+func TestClient_AnswersJirasErrorMessagesAsAnErrorWithoutTheAccess(t *testing.T) {
+	tests := []struct {
+		name string
+		code int
+		body string
+		want string
+	}{
+		{
+			name: "refused", code: http.StatusBadRequest,
+			body: `{"errorMessages":["Bad access ` + fakeAuthorization + `"],"errors":{"jql":"not valid"}}`,
+			want: `{"errorMessages":["Bad access [access left out]"],"errors":{"jql":"not valid"}}`,
+		},
+		{
+			name: "200 with errors", code: http.StatusOK,
+			body: `{"errorMessages":["The value 'ABC' does not exist for the field 'project'."]}`,
+			want: `{"errorMessages":["The value 'ABC' does not exist for the field 'project'."]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a Jira answering a search tt.code with tt.body
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.code)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Cleanup(server.Close)
+			client := jira.NewClient(server.URL, fakeAuthorization)
+
+			// When searching
+			_, err := client.Search(t.Context(), `project = "ABC"`)
+
+			// Then it fails with a *StatusError of tt.code holding Jira's messages, and no error text holds the access
+			var status *jira.StatusError
+			if !errors.As(err, &status) || status.Code != tt.code || status.Messages != tt.want {
+				t.Fatalf("Search = %#v, want a *StatusError of %d with messages %s", err, tt.code, tt.want)
+			}
+			if strings.Contains(err.Error(), fakeAuthorization) {
+				t.Errorf("error %q holds the access", err)
+			}
+		})
+	}
+}
+
+func TestClient_SendsTheAccessAsBasicAuthorization(t *testing.T) {
+	// Given a Jira that answers myself only to Basic and the access
+	_, site := newFakeJira(t)
+
+	// When reading the access's account
+	got, err := jira.NewClient(site, fakeAuthorization).Myself(t.Context())
+
+	// Then Jira answers it
+	if err != nil || got != "factory-account" {
+		t.Errorf("Myself = %q, %v; want factory-account", got, err)
+	}
+}

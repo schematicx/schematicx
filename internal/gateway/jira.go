@@ -1,0 +1,164 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+
+	"github.com/schematicx/schematicx/internal/jira"
+)
+
+// jiraPrefix is where the gateway answers the engine's reads of Jira.
+const jiraPrefix = "/gateway/v1/jira"
+
+// jiraAccountWire answers a read of the access's Jira account.
+type jiraAccountWire struct {
+	AccountID string `json:"accountId"`
+}
+
+// jiraOf is s's Jira client, or false after answering that the gateway holds no Jira access.
+func (s *Server) jiraOf(w http.ResponseWriter, r *http.Request, action string) (*jira.Client, bool) {
+	if s.jira == nil {
+		s.fail(w, r, action, errorWire{Kind: kindNoJira})
+		return nil, false
+	}
+	return s.jira, true
+}
+
+// jiraKeyOf is the {key} of r, or false after answering 400 for one that is no Jira key.
+func (s *Server) jiraKeyOf(w http.ResponseWriter, r *http.Request) (string, bool) {
+	key := r.PathValue("key")
+	if !jira.IsKey(key) {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the key is not a Jira issue's key such as ABC-12"})
+		return "", false
+	}
+	return key, true
+}
+
+func (s *Server) jiraSearch(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira search")
+	if !ok {
+		return
+	}
+	issues, err := client.Search(r.Context(), r.URL.Query().Get("jql"))
+	s.answerJira(w, r, "jira search", issues, err)
+}
+
+func (s *Server) jiraIssue(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira issue")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	issue, err := client.GetIssue(r.Context(), key)
+	s.answerJira(w, r, "jira issue", issue, err)
+}
+
+func (s *Server) jiraChangelog(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira changelog")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	histories, err := client.Changelog(r.Context(), key)
+	s.answerJira(w, r, "jira changelog", histories, err)
+}
+
+func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira myself")
+	if !ok {
+		return
+	}
+	accountID, err := client.Myself(r.Context())
+	s.answerJira(w, r, "jira myself", jiraAccountWire{AccountID: accountID}, err)
+}
+
+func (s *Server) answerJira(w http.ResponseWriter, r *http.Request, action string, value any, err error) {
+	if err != nil {
+		s.fail(w, r, action, jiraWireOf(err))
+		return
+	}
+	s.answerValue(w, action, value)
+}
+
+// jiraWireOf is err, from a *jira.Client, as the gateway answers it. Of Jira's text it holds only its messages, which
+// the client keeps without the access.
+func jiraWireOf(err error) errorWire {
+	var status *jira.StatusError
+	var unreadable *jira.BodyReadError
+	var unreachable *url.Error
+	switch {
+	case errors.As(err, &status):
+		return errorWire{
+			Kind: kindJiraRefused, Method: status.Method, Path: status.Path, Code: status.Code, Detail: status.Messages,
+			Timeout: isTimeout(err),
+		}
+	case errors.As(err, &unreadable):
+		return errorWire{Kind: kindJiraUnreadable, Method: unreadable.Method, Path: unreadable.Path, Timeout: isTimeout(err)}
+	case errors.As(err, &unreachable):
+		// The URL is Jira's site and path, which hold no access.
+		return errorWire{Kind: kindJiraUnreachable, Method: unreachable.Op, Path: unreachable.URL, Timeout: isTimeout(err)}
+	}
+	return errorWire{Kind: kindFailed, Message: "Jira could not be read", Timeout: isTimeout(err)}
+}
+
+// JiraClient reads Jira through the gateway, which holds the access, with the methods of jira.API: the engine builds
+// its jira.Tracker on it.
+type JiraClient struct {
+	client *Client
+}
+
+var _ jira.API = JiraClient{}
+
+// Jira is c's reads of Jira, made in no run's name and as no identity.
+func (c *Client) Jira() JiraClient {
+	own := *c.engine()
+	own.identity = ""
+	return JiraClient{client: &own}
+}
+
+// Search returns every issue jql finds.
+func (j JiraClient) Search(ctx context.Context, jql string) ([]jira.Issue, error) {
+	var issues []jira.Issue
+	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/search?"+url.Values{"jql": {jql}}.Encode(), nil,
+		&issues); err != nil {
+		return nil, fmt.Errorf("search Jira through the gateway: %w", err)
+	}
+	return issues, nil
+}
+
+// GetIssue returns the issue with key (ABC-12) as Jira has it now.
+func (j JiraClient) GetIssue(ctx context.Context, key string) (jira.Issue, error) {
+	var issue jira.Issue
+	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/issues/"+url.PathEscape(key), nil, &issue); err != nil {
+		return jira.Issue{}, fmt.Errorf("read Jira issue %s through the gateway: %w", key, err)
+	}
+	return issue, nil
+}
+
+// Changelog returns every change of the issue with key (ABC-12), oldest first.
+func (j JiraClient) Changelog(ctx context.Context, key string) ([]jira.History, error) {
+	var histories []jira.History
+	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/issues/"+url.PathEscape(key)+"/changelog", nil,
+		&histories); err != nil {
+		return nil, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
+	}
+	return histories, nil
+}
+
+// Myself returns the accountId of the account of the gateway's Jira access.
+func (j JiraClient) Myself(ctx context.Context) (string, error) {
+	var wire jiraAccountWire
+	if err := j.client.send(ctx, http.MethodGet, jiraPrefix+"/myself", nil, &wire); err != nil {
+		return "", fmt.Errorf("read the Jira account of the gateway's access: %w", err)
+	}
+	return wire.AccountID, nil
+}

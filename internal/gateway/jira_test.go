@@ -1,0 +1,172 @@
+package gateway_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/jira"
+)
+
+const (
+	jiraAccessEnv = "TEST_GATEWAY_JIRA_ACCESS"
+	jiraAccess    = "amlyYUBleGFtcGxlLmNvbTpzZWNyZXQ="
+)
+
+// jiraStandIn is a Jira that answers ABC-1, labelled factory:g by acc-ann, to the gateway's access, and refuses
+// ABC-404 with a message echoing the access.
+func jiraStandIn(t *testing.T) string {
+	t.Helper()
+	issue := map[string]any{"id": "10001", "key": "ABC-1", "fields": map[string]any{
+		"summary": "Add a widget", "labels": []string{"factory:g"},
+		"description": map[string]any{"type": "doc", "content": []any{map[string]any{
+			"type": "paragraph", "content": []any{map[string]any{"type": "text", "text": "Please."}},
+		}}},
+		"status":  map[string]any{"name": "To Do", "statusCategory": map[string]any{"key": "new"}},
+		"created": "2026-12-01T10:00:00.000+0000",
+	}}
+	answer := func(w http.ResponseWriter, code int, v any) {
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Basic "+jiraAccess {
+			answer(w, http.StatusUnauthorized, map[string]any{"errorMessages": []string{"not signed in"}})
+			return
+		}
+		switch r.URL.Path {
+		case "/rest/api/3/search/jql":
+			answer(w, http.StatusOK, map[string]any{"issues": []any{issue}})
+		case "/rest/api/3/issue/ABC-1":
+			answer(w, http.StatusOK, issue)
+		case "/rest/api/3/issue/ABC-1/changelog":
+			answer(w, http.StatusOK, map[string]any{"isLast": true, "total": 1, "values": []any{map[string]any{
+				"author": map[string]any{"accountId": "acc-ann"}, "created": "2026-12-01T10:00:00.000+0000",
+				"items": []any{map[string]any{"field": "labels", "fromString": "", "toString": "factory:g"}},
+			}}})
+		case "/rest/api/3/myself":
+			answer(w, http.StatusOK, map[string]any{"accountId": "acc-factory"})
+		default:
+			answer(w, http.StatusNotFound, map[string]any{"errorMessages": []string{"No issue for " + jiraAccess}})
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+// jiraGateway is a gateway reading site with the access in jiraAccessEnv, logging to logs, and its engine's client.
+func jiraGateway(t *testing.T, site string, logs *bytes.Buffer) *gateway.Client {
+	t.Helper()
+	t.Setenv(jiraAccessEnv, jiraAccess)
+	server, err := gateway.New(gateway.Tokens{
+		GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t"), JiraSite: site, JiraEnv: jiraAccessEnv,
+	}, gateway.Settings{}, noCopies(t), slog.New(slog.NewTextHandler(logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return engineClient(t, server)
+}
+
+func TestJiraClient_ReadsJirasTicketsThroughTheGateway(t *testing.T) {
+	// Given a gateway holding the access to a Jira with ABC-1, labelled factory:g by acc-ann
+	site := jiraStandIn(t)
+	var logs bytes.Buffer
+	tracker := jira.NewTracker(jiraGateway(t, site, &logs).Jira(), site)
+
+	// When the engine's tracker lists ABC's tickets started with factory:g, and reads who started ABC-1
+	started, err := tracker.Started(t.Context(), "ABC", "factory:g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adders, err := tracker.StartedBy(t.Context(), "ABC-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then ABC-1 is listed with its fields, and acc-ann added factory:g
+	var keys []string
+	for _, tk := range started {
+		keys = append(keys, tk.Tracker+" "+tk.Key+" "+tk.TrackerID+" "+tk.URL+" "+tk.Title+" "+tk.Text)
+	}
+	want := []string{"jira ABC-1 10001 " + site + "/browse/ABC-1 Add a widget Please."}
+	if diff := cmp.Diff(want, keys); diff != "" {
+		t.Errorf("started (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(map[string]string{"factory:g": "acc-ann"}, adders); diff != "" {
+		t.Errorf("StartedBy (-want +got):\n%s", diff)
+	}
+}
+
+func TestJiraClient_ReadsTheAccountOfTheGatewaysAccess(t *testing.T) {
+	// Given a gateway holding the access of acc-factory to a Jira
+	var logs bytes.Buffer
+	client := jiraGateway(t, jiraStandIn(t), &logs)
+
+	// When the engine reads the access's account
+	got, err := client.Jira().Myself(t.Context())
+
+	// Then it is acc-factory
+	if err != nil || got != "acc-factory" {
+		t.Errorf("Myself = %q, %v; want acc-factory", got, err)
+	}
+}
+
+func TestJiraClient_KeepsJirasRefusalAcrossTheGatewayWithoutTheAccess(t *testing.T) {
+	// Given a gateway holding the access to a Jira that refuses ABC-404 with a message echoing the access
+	var logs bytes.Buffer
+	client := jiraGateway(t, jiraStandIn(t), &logs)
+
+	// When the engine reads ABC-404
+	_, err := client.Jira().GetIssue(t.Context(), "ABC-404")
+
+	// Then the error is Jira's 404 with its message, and neither it nor the gateway's log holds the access
+	var status *jira.StatusError
+	if !errors.As(err, &status) || status.Code != http.StatusNotFound || !strings.Contains(status.Messages, "No issue") {
+		t.Fatalf("GetIssue = %v, want Jira's 404 with its message", err)
+	}
+	if strings.Contains(err.Error(), jiraAccess) || strings.Contains(logs.String(), jiraAccess) {
+		t.Errorf("the access shows in the error %q or the log %q", err, logs.String())
+	}
+}
+
+func TestJiraClient_AnswersErrNoJiraFromAGatewayWithoutJira(t *testing.T) {
+	// Given a gateway whose settings name no Jira site
+	server, err := gateway.New(gateway.Tokens{GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t")},
+		gateway.Settings{}, noCopies(t), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := engineClient(t, server)
+
+	// When the engine searches Jira
+	_, err = client.Jira().Search(t.Context(), `project = "ABC"`)
+
+	// Then the gateway answers that it holds no Jira access
+	if !errors.Is(err, gateway.ErrNoJira) {
+		t.Errorf("Search = %v, want an error wrapping gateway.ErrNoJira", err)
+	}
+}
+
+func TestNew_RefusesAJiraSiteWhoseAccessIsNotSetNamingTheVariable(t *testing.T) {
+	// Given a Jira site whose access variable is empty
+	t.Setenv(jiraAccessEnv, "")
+
+	// When making the gateway
+	_, err := gateway.New(gateway.Tokens{
+		GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t"), JiraSite: "https://acme.atlassian.net",
+		JiraEnv: jiraAccessEnv,
+	}, gateway.Settings{}, noCopies(t), slog.New(slog.DiscardHandler))
+
+	// Then it is refused naming the variable
+	if err == nil || !strings.Contains(err.Error(), jiraAccessEnv) {
+		t.Errorf("New = %v, want an error naming %s", err, jiraAccessEnv)
+	}
+}
