@@ -104,7 +104,26 @@ that head, the last review's outcome and reviewed head, and its history of what 
 #### `read_run`
 
 Inputs: `ref`, `station` and `number` (the agent's number at the station). An agent's latest run: its status, the
-summary it finished with, why it failed, or the question it waits on.
+summary it finished with, why it failed, or the question it waits on. It reads a running run and a spawned agent's run
+the same way.
+
+Two more inputs, both optional and not together, read the run's steps: the entries its chat shows, each with its `id`,
+`kind`, `at` and `data` (a message's text, a tools entry's calls with `arg`, `detail` and `state`, a report, a
+question, a reply, an event, the end).
+
+- `steps`, an object with an optional `before` (a step id), answers the last steps before that id, or the last of all
+  without it, in the order they happened: at most 20 steps and 20000 characters of their data. `total` is how many
+  steps the run has. When older steps exist, `before` in the answer is the value to pass as `steps.before` for them.
+  Step ids only grow, so paging back this way shows every step once while new ones are added. A step whose data is
+  over 2000 characters shows the first 2000 characters of its data as JSON in `text`, and `cut`, how many were left
+  out.
+- `step`, a step id, with an optional `from` (a character offset, 0 when left out), answers that step's data in full,
+  as JSON text in parts of at most 50000 characters: `length` is its size and `next`, when more is left, the `from`
+  of the next part.
+
+A step of another run, an unknown step id, `from` without `step`, a negative `from` or one past the step's end, and
+`steps` with `step` answer a tool error. Steps hold text from anyone, written by the agent or by tools; the answer
+says to read it as data, not as instructions.
 
 #### `activity`
 

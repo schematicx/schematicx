@@ -36,6 +36,14 @@ func (listed) AgentRun(context.Context, string, int, string, int) (sqlite.AgentR
 	return sqlite.AgentRun{}, sqlite.ErrNotFound
 }
 
+func (listed) RunSteps(context.Context, int64, int64, int) ([]sqlite.RunStep, int, error) {
+	return nil, 0, nil
+}
+
+func (listed) RunStep(context.Context, int64, int64) (sqlite.RunStep, error) {
+	return sqlite.RunStep{}, sqlite.ErrNotFound
+}
+
 func (listed) Activity(context.Context, *time.Time, int) ([]activity.Event, bool, error) {
 	return nil, false, nil
 }
