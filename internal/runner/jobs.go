@@ -155,10 +155,22 @@ type Local struct {
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
 // has sent its end, or failed to within twice ShutdownReportLimit. Once Drain closes it returns, as well, when its
-// drain is over, or at once when Drain closes before the announcement was taken. Its error is only Jobs' failing to
-// take the announcement; a failed take is logged and tried again after TakeRetry, since the engine goes on counting
-// Local's places.
+// drain is over, or at once when Drain closes before the announcement was taken. Its error is Jobs' failing to take the
+// announcement, or one errors.Is reports as ErrWrongKey when the engine refused Local's key during a drain: the engine
+// takes no report from it any more, so it stops its turns and actions at once, as when ctx ends. A failed take is
+// logged and tried again after TakeRetry, since the engine goes on counting Local's places.
 func (l *Local) Run(ctx context.Context) error {
+	ctx, stopAll := context.WithCancelCause(ctx)
+	defer stopAll(nil)
+	err := l.serve(ctx, stopAll)
+	if cause := context.Cause(ctx); errors.Is(cause, ErrWrongKey) {
+		return cause
+	}
+	return err
+}
+
+// serve is Run under ctx, which drain ends with stopAll when the engine refuses Local's key.
+func (l *Local) serve(ctx context.Context, stopAll context.CancelCauseFunc) error {
 	places := l.Places
 	if places <= 0 {
 		places = 1
@@ -185,7 +197,7 @@ func (l *Local) Run(ctx context.Context) error {
 	takingCtx, stopTaking := context.WithCancel(ctx)
 	var actions sync.WaitGroup
 	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions, &busy) })
-	actions.Go(func() { l.drain(takingCtx, stopTaking, &busy) })
+	actions.Go(func() { l.drain(takingCtx, stopTaking, stopAll, &busy) })
 	actions.Go(func() { l.announceAgain(takingCtx) })
 	defer func() {
 		stopTaking()
@@ -287,8 +299,9 @@ func (l *Local) announceAgain(takingCtx context.Context) {
 
 // drain waits for Drain to close, then announces the runner draining, and ends the taking with stopTaking once Jobs answer
 // that no run holds a place and busy is idle, asking every DrainPoll. It returns when takingCtx ends. A failed
-// announcement or question is logged and tried again at the next poll.
-func (l *Local) drain(takingCtx context.Context, stopTaking func(), busy *busyCount) {
+// announcement or question is logged and tried again at the next poll, unless the engine refused the runner's key:
+// then it ends everything with stopAll, with that refusal as the cause, and the taking.
+func (l *Local) drain(takingCtx context.Context, stopTaking func(), stopAll context.CancelCauseFunc, busy *busyCount) {
 	select {
 	case <-l.Drain:
 	case <-takingCtx.Done():
@@ -299,23 +312,32 @@ func (l *Local) drain(takingCtx context.Context, stopTaking func(), busy *busyCo
 	l.setAnnounced(a)
 	announced := false
 	for {
+		var err error
 		if !announced {
-			if err := l.Jobs.Announce(takingCtx, l.holder(), a); err != nil {
-				l.logger().Error("announce the runner draining; trying again", "err", err)
-			} else {
+			if err = l.Jobs.Announce(takingCtx, l.holder(), a); err == nil {
 				announced = true
 				l.logger().Info("draining: the running agents finish, no new run starts")
 			}
 		}
 		if announced && busy.idle() {
-			held, err := l.Jobs.HeldPlaces(takingCtx, l.holder())
-			switch {
-			case err != nil:
-				l.logger().Error("ask how many runs hold the runner's places; trying again", "err", err)
-			case held == 0 && busy.idle():
+			var held int
+			held, err = l.Jobs.HeldPlaces(takingCtx, l.holder())
+			if err == nil && held == 0 && busy.idle() {
 				stopTaking()
 				return
 			}
+		}
+		switch {
+		case errors.Is(err, ErrWrongKey):
+			l.logger().Error("the engine refused the runner's key; stopping the running agents and the runner",
+				"err", err)
+			stopAll(fmt.Errorf("drain runner %s: %w", l.holder(), err))
+			stopTaking()
+			return
+		case err != nil && !announced:
+			l.logger().Error("announce the runner draining; trying again", "err", err)
+		case err != nil:
+			l.logger().Error("ask how many runs hold the runner's places; trying again", "err", err)
 		}
 		if !wait(takingCtx, l.DrainPoll, DefaultDrainPoll) {
 			return
