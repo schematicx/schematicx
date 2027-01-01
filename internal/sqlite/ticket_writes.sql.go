@@ -178,7 +178,7 @@ FROM (
     SELECT w.id, w.letter, w.number, w.repo, p.number AS pr_number, p.url AS pr_url,
         CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
             WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = p.url) AS INTEGER) AS needs_comment,
-        CAST(p.next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+        CAST(w.ended = 1 AND p.next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
             WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
     FROM ticket_pull_requests p
     JOIN work_items w ON w.id = p.work_item_id

@@ -258,10 +258,10 @@ func TestPullRequestsMissingTicketWrites_ListsAReplacedPRToo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Then both lack their comment and the move to done
+	// Then both lack their comment, and not yet the move to done, as G-1 has not ended
 	pull := func(pr int, url string) factory.TicketPullRequest {
 		return factory.TicketPullRequest{
-			Letter: "G", Number: number, Repo: "acme/widgets", PR: pr, URL: url, NeedsComment: true, NeedsDone: true,
+			Letter: "G", Number: number, Repo: "acme/widgets", PR: pr, URL: url, NeedsComment: true,
 		}
 	}
 	if diff := cmp.Diff([]factory.TicketPullRequest{pull(5, pulls+"5"), pull(6, pulls+"6")}, got); diff != "" {

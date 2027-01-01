@@ -65,6 +65,6 @@ type TicketPullRequest struct {
 	URL    string
 	// NeedsComment is whether no comment with the PR's link was ever kept.
 	NeedsComment bool
-	// NeedsDone is whether no move to done was ever kept and the PR is due to be read for its merge.
+	// NeedsDone is whether the work item ended, no move to done was ever kept and the PR is due to be read for its merge.
 	NeedsDone bool
 }

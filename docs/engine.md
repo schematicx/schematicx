@@ -253,10 +253,9 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
 - **Its status.** Each time its work item arrives at a station, when it is admitted and also when it comes back, as
   from review to build, the ticket moves to the status its project's `statuses` names for that station's key. A station
   the map leaves out moves nothing, and a project without `statuses` moves no ticket, while the PR's link is still
-  commented. `end` counts only once the work item's PR is merged, with or without a merge station and also while the
-  work item is still at a later station, such as one that verifies the merge; a work item that reaches end without a
-  merged PR does not move its ticket there. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
-  rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
+  commented. `end` counts only once the work item has ended and its PR is merged, with or without a merge station;
+  a work item that reaches end without a merged PR does not move its ticket there. The PR is read when the work item
+  ends (`closeOutOnEnd`) and after that in the poll rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
   every hour once it is closed without a merge, since it can be reopened. Each move takes the transition the ticket's
   workflow offers from where it is to a status of that name (in any case) that asks for no field; when Jira refuses it
   with a 400, the next such one. A ticket already in that status is left, and one in Jira's done category, as where a

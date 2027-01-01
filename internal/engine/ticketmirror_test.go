@@ -181,23 +181,23 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAClosedPRIsReopenedAndMe
 	}
 }
 
-func TestMirrorPullRequestsOnTickets_SetsATicketDoneWhileItsWorkItemIsStillAtALaterStation(t *testing.T) {
+func TestMirrorPullRequestsOnTickets_LeavesATicketAtItsStationsStatusUntilItsMergedWorkItemEnds(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 from ABC-12 waiting at verify, not ended, with its PR #5 merged
+	// Given G-1 from ABC-12 at verify, not ended, with its PR #5 merged
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
 	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
 
 	// When a pass runs
 	f.passAfter(0)
 
-	// Then ABC-12 is done
-	if got := api.Category("ABC-12"); got != "done" {
-		t.Errorf("ABC-12 in category %q, want done", got)
+	// Then ABC-12 is not moved to end's status
+	if got := api.Category("ABC-12"); got == "done" {
+		t.Errorf("ABC-12 in category %q while G-1 is still at verify, want it short of end's status", got)
 	}
 }
 
-func TestMirrorPullRequestsOnTickets_MovesATicketAdmittedJustBeforeARestartToItsStationsStatusThenToDone(t *testing.T) {
+func TestRunOnce_MovesATicketAdmittedJustBeforeARestartToItsStationsStatusThenToDone(t *testing.T) {
 	t.Parallel()
 
 	// Given G-1 at verify with its PR #5 merged, ABC-12 still to do with its move to verify's In Progress pending, in a
@@ -209,9 +209,13 @@ func TestMirrorPullRequestsOnTickets_MovesATicketAdmittedJustBeforeARestartToIts
 	if _, err := f.store.AddTicketStateWrite(t.Context(), "G", 1, factory.InProgress, "verify", f.clock.now()); err != nil {
 		t.Fatal(err)
 	}
+	scriptedClaude(t, f.engine, "finish_ok")
 
-	// When a pass runs
-	f.passAfter(0)
+	// When G-1 ends and the pending writes are sent
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	sendJiraWrites(t, f.fixture, f.tracker)
 
 	// Then ABC-12 went in progress and then done
 	if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
@@ -274,8 +278,8 @@ func TestMirrorPullRequestsOnTickets_ReadsAnUnmergedPRAgainOnlyAfterItsInterval(
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Given G-1 from ABC-12 whose PR #5 a pass found not merged
-			f := mirroredPRFixture(t, &jiratest.API{}, c.gh, station("a", to(factory.End)))
+			// Given G-1 from ABC-12 that ended, whose PR #5 a pass found not merged
+			f := endedJiraFixture(t, &jiratest.API{}, c.gh)
 			f.passAfter(0)
 			first := c.gh.readCount()
 

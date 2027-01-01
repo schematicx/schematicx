@@ -129,7 +129,8 @@ func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status fact
 }
 
 // PullRequestsMissingTicketWrites returns every PR work items from tracker's tickets ever had that lacks a write to the ticket:
-// the comment with the PR's link, or, when the PR's next read is due at now, the move to done, oldest work item first.
+// the comment with the PR's link, or, when the work item has ended and the PR's next read is due at now, the move to done,
+// oldest work item first.
 func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) (
 	[]factory.TicketPullRequest, error,
 ) {

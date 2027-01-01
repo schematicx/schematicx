@@ -37,8 +37,8 @@ type API interface {
 var _ API = (*Client)(nil)
 
 // Tracker is a Jira site's issues as a ticket.Tracker: a label is a start signal and a project is what Started lists.
-// Of the writes it moves an issue to the status its project names for a station, comments on it, and creates sub-tasks and marks them
-// blocked by each other; AddLabel and List answer an error wrapping ticket.ErrUnsupported.
+// Of the writes it moves an issue to the status its project names for a station, comments on it, and creates sub-tasks
+// and marks them blocked by each other; AddLabel and List answer an error wrapping ticket.ErrUnsupported.
 type Tracker struct {
 	api  API
 	site string
