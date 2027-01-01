@@ -56,8 +56,7 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("server %q: the URL is neither http nor https", s.Name)
 	}
-	// A transport of its own: close closes its idle connections, and on http.DefaultTransport that would break requests
-	// of other clients in the process whose answers have no body, which Go puts idle before handing them over.
+	// Not the shared transport itself: close closes idle connections, which can fail other clients' requests under way.
 	shared, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("server %q: http.DefaultTransport is a %T, not an *http.Transport", s.Name, http.DefaultTransport)
