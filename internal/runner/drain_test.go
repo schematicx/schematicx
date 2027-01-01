@@ -432,8 +432,8 @@ func TestLocal_DrainStopsTheRunningTurnWhenTheEngineRefusesTheKey(t *testing.T) 
 	})
 }
 
-// awayWhileDrainingJobs is drainingJobs at an engine that is away while the runner drains, until answer is called: each draining
-// announcement until then fails as a call whose time ran out.
+// awayWhileDrainingJobs is drainingJobs at an engine that is away while the runner drains, until answer is called:
+// each draining announcement until then fails as a call whose time ran out.
 type awayWhileDrainingJobs struct {
 	*drainingJobs
 	answering bool

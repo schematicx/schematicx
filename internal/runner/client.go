@@ -47,8 +47,9 @@ const maxAnswer = 64 << 20
 // A call that fails on the way, by a dropped connection, a timeout or a 5xx answer, is sent again with growing waits
 // until it is answered or its ctx ends, so a report is sent with the same number until the engine confirms it. A 409
 // answer is an error errors.Is reports as factory.ErrJobRefused; any other refusal is an error at once that it reports
-// as ErrCallRefused, and a 401 answer, a refusal of Key, also as ErrWrongKey. A take carries its client's session and a number it keeps while it is sent again, so the
-// engine answers it with the job or action it gave it even when that answer was lost, and gives a stale copy nothing.
+// as ErrCallRefused, and a 401 answer, a refusal of Key, also as ErrWrongKey. A take carries its client's session and a
+// number it keeps while it is sent again, so the engine answers it with the job or action it gave it even when that
+// answer was lost, and gives a stale copy nothing.
 type Client struct {
 	// BaseURL is the engine's server, as http://host:port, without the protocol's path.
 	BaseURL string
