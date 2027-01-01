@@ -93,6 +93,10 @@ spawn left uncommitted and of the merge, and the commits the agents make. When g
 runs as, or set them in the clone under `clones/<owner>/<repo>`. Settings that are there always win; Schematicx never
 changes them.
 
+The agents get the fallback from `agents.gitconfig` in the runner's home, which `GIT_CONFIG_SYSTEM` names in their
+environment and which includes the machine's own system settings. Git ranks system settings lowest, so an identity an
+agent or a test sets in a repo of its own wins too.
+
 ## What the agents do not get
 
 Neither the gateway's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'

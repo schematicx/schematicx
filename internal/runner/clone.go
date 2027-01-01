@@ -196,25 +196,21 @@ func configValue(ctx context.Context, dir string, args ...string) (string, error
 	return strings.TrimSpace(out), nil
 }
 
-// missingIdentity is, for each of user.name and user.email that git's settings in dir, read with env (git's own
-// environment when nil), give no value, the key and factory.CommitName or factory.CommitEmail; git may guess them from
-// the machine instead, but only on some machines. A key git has is left out, so what the person set wins.
-func missingIdentity(ctx context.Context, dir string, env []string) ([][2]string, error) {
-	var missing [][2]string
+// fallbackIdentity is the -c options that make git commit in dir as factory.CommitName and factory.CommitEmail, for each
+// of user.name and user.email its settings there give no value; git may guess them from the machine instead, but only on
+// some machines. It is read in the worktree that commits, as an includeIf can match one worktree of a clone alone.
+func fallbackIdentity(ctx context.Context, dir string) ([]string, error) {
+	var options []string
 	for _, key := range [][2]string{{"user.name", factory.CommitName}, {"user.email", factory.CommitEmail}} {
-		cmd := worktree.Command(ctx, dir, "config", "--get", key[0])
-		if env != nil {
-			cmd.Env = env
+		value, err := configValue(ctx, dir, "--get", key[0])
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", key[0], err)
 		}
-		out, err := cmd.CombinedOutput()
-		if err != nil && exitCode(err) != 1 {
-			return nil, fmt.Errorf("read %s: %s", key[0], commandoutput.FirstLine(string(out), err))
-		}
-		if strings.TrimSpace(string(out)) == "" {
-			missing = append(missing, key)
+		if value == "" {
+			options = append(options, "-c", key[0]+"="+key[1])
 		}
 	}
-	return missing, nil
+	return options, nil
 }
 
 // repoHooksPath is the old clone's own core.hooksPath as a path inside the repo, or "" when it has none or it names a

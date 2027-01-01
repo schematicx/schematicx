@@ -59,14 +59,6 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 	if err := setAll(ctx, clone, stale(ctx, clone, cloneSettings(ctx, c, clone))); err != nil {
 		return MergeResult{}, err
 	}
-	missing, err := missingIdentity(ctx, clone, nil)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	var identity []string
-	for _, key := range missing {
-		identity = append(identity, "-c", key[0]+"="+key[1])
-	}
 	trailer := fmt.Sprintf("Subtask: #%d", req.Number)
 	if _, err := os.Stat(spawnWorktree); err == nil {
 		changed, err := f.HasChanges(ctx, req.Ref, req.SpawnRunID)
@@ -76,6 +68,10 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 		if changed {
 			if out, err := worktree.Git(ctx, spawnWorktree, "add", "-A"); err != nil {
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
+			}
+			identity, err := fallbackIdentity(ctx, spawnWorktree)
+			if err != nil {
+				return MergeResult{}, err
 			}
 			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", req.Number)
 			if out, err := worktree.Git(ctx, spawnWorktree, append(identity, "commit", "--quiet", "-m", msg, "-m",
@@ -97,6 +93,10 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 	before, err := worktree.Git(ctx, worktreeDir, "status", "--porcelain")
 	if err != nil {
 		return MergeResult{}, errors.New(commandoutput.FirstLine(before, err))
+	}
+	identity, err := fallbackIdentity(ctx, worktreeDir)
+	if err != nil {
+		return MergeResult{}, err
 	}
 	msg := fmt.Sprintf("Merge #%d: %s", req.Number, strings.TrimSpace(req.Title))
 	out, err := worktree.Git(ctx, worktreeDir, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer,

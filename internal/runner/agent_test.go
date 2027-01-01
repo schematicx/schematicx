@@ -314,6 +314,10 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 	tests := []struct {
 		name   string
 		global string
+		// system is the content of the system settings, which git is told not to read when it is empty.
+		system string
+		// clone is added to the settings of the worktree's repo.
+		clone string
 		// env are variables set in the runner's own environment.
 		env  map[string]string
 		want string
@@ -333,6 +337,17 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 			want:   "Global Person <schematicx@example.com> Global Person <schematicx@example.com>",
 		},
 		{
+			name:   "a system identity",
+			system: "[user]\n\tname = System Person\n\temail = system@example.com\n",
+			want:   "System Person <system@example.com> System Person <system@example.com>",
+		},
+		{
+			name:   "a clone's identity beside a global one",
+			global: "[user]\n\tname = Global Person\n\temail = global@example.com\n",
+			clone:  "[user]\n\tname = Clone Person\n\temail = clone@example.com\n",
+			want:   "Clone Person <clone@example.com> Clone Person <clone@example.com>",
+		},
+		{
 			name: "an author name in the runner's environment",
 			env:  map[string]string{"GIT_AUTHOR_NAME": "Env Person"},
 			want: "Env Person <schematicx@example.com> Schematicx <schematicx@example.com>",
@@ -340,14 +355,22 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given no system git settings, the case's global settings and environment, a worktree that is a git repo
-			// naming nobody, and a claude that commits in it
+			// Given the case's system, global and clone settings and environment, a worktree that is a git repo, and a
+			// claude that commits in it
 			global := filepath.Join(t.TempDir(), "global.gitconfig")
 			if err := os.WriteFile(global, []byte(tt.global), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("GIT_CONFIG_GLOBAL", global)
-			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			if tt.system == "" {
+				t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			} else {
+				system := filepath.Join(t.TempDir(), "system.gitconfig")
+				if err := os.WriteFile(system, []byte(tt.system), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("GIT_CONFIG_SYSTEM", system)
+			}
 			for name, value := range tt.env {
 				t.Setenv(name, value)
 			}
@@ -361,6 +384,10 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 			}
 			agents.ClaudeCommand = program
 			ownConfig := filepath.Join(dir, ".git", "config")
+			own := readRecord(t, filepath.Dir(ownConfig), "config") + tt.clone
+			if err := os.WriteFile(ownConfig, []byte(own), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			before := readRecord(t, filepath.Dir(ownConfig), "config") + readRecord(t, filepath.Dir(global), "global.gitconfig")
 
 			// When a claude turn starts in the worktree
@@ -381,5 +408,34 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 				t.Errorf("git settings changed from %q to %q", before, after)
 			}
 		})
+	}
+}
+
+func TestAgentsStart_CommitsInARepoMadeInTheTurnAsTheIdentitySetThere(t *testing.T) {
+	// Given no global or system git settings, and a claude that makes a repo, sets a name and e-mail in it and commits
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	agents := newAgents(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	agents.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\nset -e\ngit init --quiet '" + repo + "'\ncd '" + repo + "'\n" +
+		"git config user.name 'A Person'\ngit config user.email person@example.com\n" +
+		"git commit --quiet --allow-empty -m work\ncat <<'EOF'\n" + claudeLines + "EOF\n"
+	if err := os.WriteFile(agents.ClaudeCommand, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its turn runs
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.", TimeLimit: time.Minute,
+	})
+
+	// Then the commit's author and committer are the identity set in that repo
+	if end.StartFailure != "" || end.ExitFailed {
+		t.Fatalf("turn's end = %+v, want it done", end)
+	}
+	want := "A Person <person@example.com> A Person <person@example.com>"
+	if got := gitIn(t, repo, []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"}); got != want {
+		t.Errorf("author and committer = %q, want %q", got, want)
 	}
 }

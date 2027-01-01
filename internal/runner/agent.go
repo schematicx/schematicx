@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
@@ -198,7 +197,7 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		env, err := a.env(ctx, req, dir, origin, "OPENAI_API_KEY", "TMPDIR")
+		env, err := a.env(ctx, req, origin, "OPENAI_API_KEY", "TMPDIR")
 		if err != nil {
 			return agentcli.Turn{}, err
 		}
@@ -210,7 +209,7 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	if err != nil {
 		return agentcli.Turn{}, fmt.Errorf("write the MCP config: %w", err)
 	}
-	env, err := a.env(ctx, req, dir, origin, "TMPDIR")
+	env, err := a.env(ctx, req, origin, "TMPDIR")
 	if err != nil {
 		return agentcli.Turn{}, err
 	}
@@ -224,29 +223,17 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 }
 
 // env is the agent's program's environment without hidden and the hidden variables, with req's key for git's
-// requests to origin, and with factory.CommitName and factory.CommitEmail as the author and committer of git's commits
-// in dir for what its settings there name nobody for, unless the environment already names them.
-func (a *Agents) env(ctx context.Context, req TurnRequest, dir, origin string, hidden ...string) ([]string, error) {
+// requests to origin, and with a file of the runner's as git's system settings (systemConfig).
+func (a *Agents) env(ctx context.Context, req TurnRequest, origin string, hidden ...string) ([]string, error) {
 	env := agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(hidden...), a.HiddenEnvs...)...)
 	if req.Authorization != "" {
 		env = worktree.KeyEnv(env, origin, req.Authorization)
 	}
-	missing, err := missingIdentity(ctx, dir, env)
+	config, err := systemConfig(ctx, env, a.Folders.Home, a.logger())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("write git's fallback identity: %w", err)
 	}
-	for _, key := range missing {
-		variables := []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}
-		if key[0] == "user.email" {
-			variables = []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"}
-		}
-		for _, name := range variables {
-			if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") }) {
-				env = append(env, name+"="+key[1])
-			}
-		}
-	}
-	return env, nil
+	return append(agentcli.WithoutEnv(env, "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"), "GIT_CONFIG_SYSTEM="+config), nil
 }
 
 // alsoHidden are names and the CurrentHiddenEnvs of now, the variables an agent's program misses besides HiddenEnvs.

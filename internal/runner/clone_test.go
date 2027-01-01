@@ -807,6 +807,37 @@ func TestMergeSpawn_CommitsAsTheIdentityGitNamesElseAsSchematicx(t *testing.T) {
 	}
 }
 
+func TestMergeSpawn_CommitsInEachWorktreeAsTheIdentityAnIncludeIfGivesItsBranch(t *testing.T) {
+	// Given global settings that name someone only on the spawn's branch, an old clone that names nobody, the work
+	// item's worktree, and a spawn that left its work uncommitted
+	dir := t.TempDir()
+	global := filepath.Join(dir, "global.gitconfig")
+	writeFile(t, filepath.Join(dir, "spawn.gitconfig"), "[user]\n\tname = Spawn Person\n\temail = spawn@example.com\n")
+	writeFile(t, global, "[includeIf \"onbranch:schematicx/G-5-spawn-implement-3\"]\n\tpath = spawn.gitconfig\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	s := newOldSetup(t, map[string]string{"a.txt": "a\n"})
+	gitIn(t, s.old, []string{"config", "--unset", "user.name"}, []string{"config", "--unset", "user.email"})
+	s.prepare(t, "G-5", 1, "schematicx/G-5-work", false)
+	branch := s.uncommittedSpawn(t)
+
+	// When the spawn is merged into the work item's worktree
+	result, err := s.f.MergeSpawn(t.Context(), runner.MergeRequest{
+		Repo: "o/r", Ref: "G-5", SpawnRunID: 3, Branch: branch, Number: 12, Title: "Spawn",
+	})
+	// Then the merge is by Schematicx and the spawn's commit by the person its branch's settings name
+	if err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+	want := []string{
+		"Schematicx <schematicx@example.com> Schematicx <schematicx@example.com>",
+		"Spawn Person <spawn@example.com> Spawn Person <spawn@example.com>",
+	}
+	if diff := cmp.Diff(want, mergeIdentities(t, s.f.Path("G-5", 0), result)); diff != "" {
+		t.Errorf("author and committer of the merge and the spawn's commit (-want +got):\n%s", diff)
+	}
+}
+
 func TestPrepare_CommitsWithTheNameAndEmailAGlobalIncludeIfGivesTheOldClone(t *testing.T) {
 	// Given global settings with a default e-mail and an includeIf that gives the old clone's folder another, and an
 	// old clone that names nobody itself
