@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -195,20 +196,21 @@ func configValue(ctx context.Context, dir string, args ...string) (string, error
 	return strings.TrimSpace(out), nil
 }
 
-// needIdentity fails, saying what to set, when git's settings name no user.name or user.email to commit with in dir,
-// a folder of repo. git may guess them from the machine instead, but only on some machines.
-func (f *Folders) needIdentity(ctx context.Context, repo, dir string) error {
-	name, nameErr := worktree.Git(ctx, dir, "config", "--get", "user.name")
-	email, emailErr := worktree.Git(ctx, dir, "config", "--get", "user.email")
-	if nameErr == nil && emailErr == nil && strings.TrimSpace(name) != "" && strings.TrimSpace(email) != "" {
-		return nil
+// fallbackIdentity is the -c options that make git commit in dir as factory.CommitName and factory.CommitEmail, for each
+// of user.name and user.email its settings there give no value; git may guess them from the machine instead, but only on
+// some machines. It is read in the worktree that commits, as an includeIf can match one worktree of a clone alone.
+func fallbackIdentity(ctx context.Context, dir string) ([]string, error) {
+	var options []string
+	for _, key := range [][2]string{{"user.name", factory.CommitName}, {"user.email", factory.CommitEmail}} {
+		value, err := configValue(ctx, dir, "--get", key[0])
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", key[0], err)
+		}
+		if value == "" {
+			options = append(options, "-c", key[0]+"="+key[1])
+		}
 	}
-	where := ""
-	if c, ok := f.config(repo); ok && c.Path != "" {
-		where = ", or in " + c.Path
-	}
-	return fmt.Errorf("git has no name and e-mail to commit with: set user.name and user.email with git config "+
-		"--global%s", where)
+	return options, nil
 }
 
 // repoHooksPath is the old clone's own core.hooksPath as a path inside the repo, or "" when it has none or it names a
