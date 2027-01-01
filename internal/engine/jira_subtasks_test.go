@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -215,6 +216,32 @@ func TestCreateSubissue_CreatesNoSecondJiraSubTaskWhileTheLostOneIsStillNotShown
 	}
 	if diff := cmp.Diff([]string{"ABC-13 Sub-task ABC Add the label"}, jiraSubTasks(api, "ABC-12")); diff != "" {
 		t.Errorf("sub-tasks (-want +got):\n%s", diff)
+	}
+}
+
+// withoutMyself is a Jira that fails to tell whose access it is, so a lost sub-task cannot be looked for.
+type withoutMyself struct{ *jiratest.API }
+
+func (withoutMyself) Myself(context.Context) (string, error) {
+	return "", errors.New("connection reset")
+}
+
+func TestCreateSubissue_SaysFilingAgainCreatesNoSecondJiraSubTaskWhenTheLookForTheLostOneFails(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12, and a Jira that loses the answer to the first create and fails each look
+	api := &jiratest.API{}
+	api.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	f = subTaskToolsFixture(t, f, withoutMyself{api}, newSubIssuesGitHub())
+
+	// When the agent files the task twice with the same title
+	call := toolCall{"create_subissue", subissueArgs("Add the label")}
+	answers := answerTexts(toolsRun(t, f, call, call))
+
+	// Then the second answer says that filing it again creates no second one
+	if !strings.HasSuffix(answers[1], "which looks for that issue and creates no second one") {
+		t.Errorf("second answer = %q, want that filing again creates no second one", answers[1])
 	}
 }
 
@@ -548,6 +575,64 @@ func TestMergeSubissue_MovesAJiraSubTaskToDoneThroughInProgress(t *testing.T) {
 	}
 }
 
+// perStatus is a Jira that offers an issue only the moves to the statuses offers names for its own status.
+type perStatus struct {
+	*jiratest.API
+	offers map[string][]string
+}
+
+// newPerStatus is a perStatus over api, whose workflow has the statuses In Progress, Won't Do and Done.
+func newPerStatus(api *jiratest.API, offers map[string][]string) *perStatus {
+	inProgressAndDone := jiratest.Workflow()
+	wontDo := jira.Transition{ID: "41", To: jira.Status{Name: "Won't Do", StatusCategory: jira.StatusCategory{Key: "done"}}}
+	api.SetWorkflow([]jira.Transition{inProgressAndDone[0], wontDo, inProgressAndDone[1]})
+	return &perStatus{API: api, offers: offers}
+}
+
+func (p *perStatus) Transitions(ctx context.Context, key string) ([]jira.Transition, error) {
+	issue, err := p.GetIssue(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	all, err := p.API.Transitions(ctx, key)
+	return slices.DeleteFunc(all, func(t jira.Transition) bool {
+		return !slices.Contains(p.offers[issue.Fields.Status.Name], t.To.Name)
+	}), err
+}
+
+func TestMergeSubissue_MovesAJiraSubTaskToDoneAndNotToWontDo(t *testing.T) {
+	t.Parallel()
+
+	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers Won't Do from To Do
+	// but Done only from In Progress, and a build agent that spawns implement, waits and merges its branch for 13
+	api := &jiratest.API{}
+	f := jiraTicketFixture(t, api, &bytes.Buffer{},
+		factory.Station{
+			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
+		},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	tracker := jira.NewTracker(newPerStatus(api, map[string][]string{
+		"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"},
+	}), jiraSite)
+	f.engine.Tickets, f.engine.Labels = tracker, tracker
+	gitIn(t, f.personClone, "config", "user.name", "test")
+	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
+	mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then ABC-13 is in Done
+	if status := abc13Status(api); status != "Done" {
+		t.Errorf("status of ABC-13 = %q, want Done", status)
+	}
+}
+
 func TestSkipSubissue_ClosesAJiraSubTaskThroughInProgress(t *testing.T) {
 	t.Parallel()
 
@@ -593,6 +678,51 @@ func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemThroughInProgress(t *te
 	// Then ABC-13 is in Done
 	if status := abc13Status(api); status != "Done" {
 		t.Errorf("status of ABC-13 = %q, want Done", status)
+	}
+}
+
+func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemInDoneWhereTheWorkflowReachesIt(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		offers map[string][]string
+		want   string
+	}{
+		{
+			"Done only from In Progress, Won't Do from To Do",
+			map[string][]string{"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"}},
+			"Done",
+		},
+		{
+			"Done only from To Do",
+			map[string][]string{"To Do": {"In Progress", "Won't Do", "Done"}, "In Progress": {"Won't Do"}},
+			"Done",
+		},
+		{"Won't Do only, from To Do", map[string][]string{"To Do": {"Won't Do"}}, "Won't Do"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 from ABC-12 whose PR #5 is merged, with its sub-task ABC-13 to do, and a workflow offering tt.offers
+			api := &jiratest.API{}
+			f := mirroredPRFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true)}, station("a", to(factory.End)))
+			api.Put("ABC-13", "alice")
+			api.MakeSubTaskOf("ABC-13", "ABC-12")
+			f.engine.Tickets = jira.NewTracker(newPerStatus(api, tt.offers), jiraSite)
+			scriptedClaude(t, f.engine, "finish_ok")
+
+			// When G-1 ends
+			if err := f.engine.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then ABC-13 is in tt.want
+			if status := abc13Status(api); status != tt.want {
+				t.Errorf("status of ABC-13 = %q, want %s", status, tt.want)
+			}
+		})
 	}
 }
 

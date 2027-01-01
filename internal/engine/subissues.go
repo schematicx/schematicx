@@ -819,7 +819,8 @@ func (s ToolSet) ownSpawn(ctx context.Context, branch string) (factory.Spawn, st
 }
 
 // addDoneLabel adds label to sub, or on a tracker without labels sets sub done as completed, answering a sentence on
-// why it could not, else "". A workflow that offers no move to done leaves sub as it is, without a sentence.
+// why it could not, else "". A workflow that offers no move to done leaves sub open, maybe in progress, without a
+// sentence.
 func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label string) string {
 	if s.engine.Labels == nil {
 		return ""
@@ -841,15 +842,20 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 }
 
 // setSubTaskDone sets the sub-task with key done for reason. A Jira sub-task whose workflow offers no move to done from
-// where it is goes in progress first; one that then still gets no such move stays there, with an error wrapping
-// ticket.ErrNoFittingMove.
+// where it is, or for ticket.Completed none to a status named Done, goes in progress first and then to any done status;
+// one that then still gets no such move stays there, with an error wrapping ticket.ErrNoFittingMove.
 func setSubTaskDone(ctx context.Context, tickets TicketTracker, key string, reason ticket.DoneReason) error {
 	done := ticket.StateChange{State: factory.Done, Reason: reason}
-	err := tickets.SetState(ctx, key, done)
-	if !errors.Is(err, ticket.ErrNoFittingMove) || !isJiraKey(key) {
+	if !isJiraKey(key) {
+		return tickets.SetState(ctx, key, done)
+	}
+	first := done
+	first.UsualStatusOnly = reason == ticket.Completed
+	if err := tickets.SetState(ctx, key, first); !errors.Is(err, ticket.ErrNoFittingMove) {
 		return err
 	}
-	if err := tickets.SetState(ctx, key, ticket.StateChange{State: factory.InProgress}); err != nil {
+	err := tickets.SetState(ctx, key, ticket.StateChange{State: factory.InProgress})
+	if err != nil && !errors.Is(err, ticket.ErrNoFittingMove) {
 		return err
 	}
 	return tickets.SetState(ctx, key, done)

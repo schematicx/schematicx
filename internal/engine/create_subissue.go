@@ -146,7 +146,12 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		reason := "create_subissue could not create the issue: " + oneLine(err)
 		if mayExist {
 			reason += ". The issue of an earlier call, whose answer was lost, may still appear; file the task again with " +
-				"the same title, which looks for that issue before creating one"
+				"the same title, which looks for that issue "
+			if isJiraKey(s.run.TicketKey) {
+				reason += "and creates no second one"
+			} else {
+				reason += "before creating one"
+			}
 		}
 		return refused(reason), nil
 	case err != nil:
