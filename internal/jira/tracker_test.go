@@ -529,6 +529,52 @@ func TestTracker_SetStateChoosesTheStatusNamedDoneOverAnEarlierOneOfItsCategory(
 	}
 }
 
+func TestTracker_SetStateAsNotPlannedPrefersWontDoThenCancelledThenAnyDoneStatus(t *testing.T) {
+	done := jira.StatusCategory{Key: "done"}
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+		want     string
+	}{
+		{"Won't Do over Cancelled and Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+			{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
+		}, "ABC-1 41"},
+		{"Cancelled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+		}, "ABC-1 51"},
+		{"Canceled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "52", to: jira.Status{Name: "Canceled", StatusCategory: done}},
+		}, "ABC-1 52"},
+		{"the first done status when none is named so", []fakeTransition{
+			{id: "11", to: inProgressStatus},
+			{id: "61", to: jira.Status{Name: "Released", StatusCategory: done}},
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+		}, "ABC-1 61"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
+			tracker, fake, _ := newTracker(t)
+			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+
+			// When setting it done as not planned
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
+			// Then Jira got the move tt.want
+			if err != nil {
+				t.Errorf("SetState = %v, want nil", err)
+			}
+			if diff := cmp.Diff([]string{tt.want}, fake.moved()); diff != "" {
+				t.Errorf("moves (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // refusingMoves is an API whose every transition Jira refuses with a 400.
 type refusingMoves struct{ jira.API }
 

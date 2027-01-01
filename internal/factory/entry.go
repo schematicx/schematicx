@@ -233,6 +233,8 @@ type SubissueData struct {
 	// "" for a GitHub sub-issue.
 	Key string `json:"key,omitempty"`
 	URL string `json:"url,omitempty"`
+	// LeftOpen marks a skip the tracker could not close, so the sub-task counts as skipped while it shows open.
+	LeftOpen bool `json:"left_open,omitempty"`
 }
 
 // CommentData is a comment entry's data: the full Text the agent posted as a comment on the work item's PR #PR, and

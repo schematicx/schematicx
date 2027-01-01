@@ -173,7 +173,7 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 
 // SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
 // that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
-// or else the first. An issue already in that category or one further along (to do, in progress, done)
+// or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else the first. An issue already in that category or one further along (to do, in progress, done)
 // is left as it is, so SetState never moves one back. A move Jira refuses with a 400, as a workflow's
 // validator may, is followed by the next fitting one. When none fits or is left, it answers an error wrapping
 // ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
@@ -209,12 +209,7 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 			return errors.Join(fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
 				ticket.ErrNoFittingMove), refusal)
 		}
-		move := fitting[0]
-		if i := slices.IndexFunc(fitting, func(t Transition) bool {
-			return strings.EqualFold(t.To.Name, usualNames[change.State])
-		}); i >= 0 {
-			move = fitting[i]
-		}
+		move := preferredMove(fitting, change)
 		err = tr.api.Transition(ctx, key, move.ID)
 		if answer := (*StatusError)(nil); !errors.As(err, &answer) || answer.Code != http.StatusBadRequest {
 			return err
@@ -224,8 +219,25 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	}
 }
 
+// preferredMove is the first of fitting to a status named as change is usually named, else the first of fitting.
+func preferredMove(fitting []Transition, change ticket.StateChange) Transition {
+	names := usualNames[change.State]
+	if change.State == factory.Done && change.Reason == ticket.NotPlanned {
+		names = droppedNames
+	}
+	for _, name := range names {
+		if i := slices.IndexFunc(fitting, func(t Transition) bool { return strings.EqualFold(t.To.Name, name) }); i >= 0 {
+			return fitting[i]
+		}
+	}
+	return fitting[0]
+}
+
 // usualNames is the name Jira's own workflows give the status of each state a ticket is moved to.
-var usualNames = map[factory.State]string{factory.InProgress: "In Progress", factory.Done: "Done"}
+var usualNames = map[factory.State][]string{factory.InProgress: {"In Progress"}, factory.Done: {"Done"}}
+
+// droppedNames is the names, most fitting first, Jira's workflows give a done status of work that will not be done.
+var droppedNames = []string{"Won't Do", "Cancelled", "Canceled"}
 
 // stateOrder ranks the states in the order a ticket goes through them.
 var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, factory.Done: 2}
