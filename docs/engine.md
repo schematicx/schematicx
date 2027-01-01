@@ -184,7 +184,8 @@ In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) 
 still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits for it, in this run and
 the work item's later ones. Any other failure to close refuses the skip and records nothing, so it can be tried again.
 When the merged work item ends, a sub-task a run recorded skipped that is still open is set done as not planned, the
-other open ones as completed, both by way of In Progress too.
+other open ones as completed, both by way of In Progress too. When the store cannot be read for what was skipped, that
+is logged and all of them are set done as completed.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its

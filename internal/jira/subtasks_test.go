@@ -176,6 +176,21 @@ func TestTracker_CreateSubTaskFindsTheSubTaskWhoseAnswerWasLostByItsAttempt(t *t
 	}
 }
 
+func TestTracker_CreateSubTaskFindsTheLostSubTaskWhoseTextLeavesACodeBlockOpen(t *testing.T) {
+	// Given a Jira that creates the sub-task but loses the answer
+	fake, tracker := subTaskSite(t)
+	fake.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
+
+	// When creating a sub-task whose text never closes its code block
+	created, err := tracker.CreateSubTask(t.Context(), "ABC-1",
+		ticket.NewSubTask{Title: "Add the label", Text: "Run:\n\n```sh\nmake check", Attempt: "ATTEMPT1"})
+
+	// Then the sub-task it created is answered
+	if err != nil || created.Key != "ABC-2" {
+		t.Errorf("CreateSubTask = %+v, %v; want ABC-2", created, err)
+	}
+}
+
 func TestTracker_CreateSubTaskAnswersErrMayExistWhenALostAnswersSubTaskIsNotShown(t *testing.T) {
 	// Given a Jira whose answer to the create is lost, without a sub-task to show
 	fake, tracker := subTaskSite(t)

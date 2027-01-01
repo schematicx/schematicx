@@ -11,9 +11,19 @@ import (
 // ADF is markdown as a document in Jira's format (ADF), version 1: paragraphs, headings, bullet and numbered lists,
 // quotes, rules, code blocks, and links, code, emphasis, strong and strike within a line. Markdown it does not know,
 // such as a table or HTML, is kept as its plain text, so that nothing is dropped. Markdown reads it back.
-func ADF(markdown string) json.RawMessage {
-	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
-	content := adfBlocks(lines)
+func ADF(markdown string) json.RawMessage { return adfDocument(markdownBlocks(markdown)) }
+
+// adfWithLastLine is ADF(markdown) ending in a paragraph of line as plain text, which no open code block takes in.
+func adfWithLastLine(markdown, line string) json.RawMessage {
+	last := adfNode{Type: "paragraph", Content: []adfNode{{Type: "text", Text: line}}}
+	return adfDocument(append(markdownBlocks(markdown), last))
+}
+
+func markdownBlocks(markdown string) []adfNode {
+	return adfBlocks(strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n"))
+}
+
+func adfDocument(content []adfNode) json.RawMessage {
 	if content == nil {
 		content = []adfNode{}
 	}

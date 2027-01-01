@@ -1,7 +1,9 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -355,5 +358,33 @@ func TestCheckWaits_ClosesASkippedSubIssueStillOpenAsNotPlannedAndTheRestAsCompl
 	}
 	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
 		t.Errorf("issues closed (-want +got):\n%s", diff)
+	}
+}
+
+// unreadableEntries is a store that fails to read a work item's entries.
+type unreadableEntries struct{ engine.Store }
+
+func (unreadableEntries) WorkItemEntries(context.Context, string, int, string) ([]factory.Entry, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+func TestCheckWaits_ClosesOpenSubIssuesAsCompletedWhenWhatWasSkippedCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 held at implement, its issue #7 with open sub-issue #8, its PR then merged by a person, and a store that
+	// fails to read which sub-issues were skipped
+	f, pulls := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
+	pulls.changed = []map[string]string{{"filename": ".factory/repo.yaml"}}
+	mergeRunOnce(t, f)
+	gh, _ := withCloseOut(t, f)
+	pulls.setPull(mergePull(branch, "closed", true))
+	f.engine.Store = unreadableEntries{f.engine.Store}
+
+	// When the engine checks the waits
+	checkWaits(t, f.engine)
+
+	// Then #8 is closed as completed
+	if got := closed(t, gh)["/repos/acme/widgets/issues/8"]; got != "completed" {
+		t.Errorf("#8 closed as %q, want completed", got)
 	}
 }

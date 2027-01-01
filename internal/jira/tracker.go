@@ -353,7 +353,7 @@ func (tr Tracker) createIssue(ctx context.Context, parentKey string, issue NewIs
 		// Jira may still be carrying out the earlier create, so another one could make a second sub-task.
 		return Issue{}, false, fmt.Errorf("%s shows no sub-task of the earlier call: %w", parentKey, ticket.ErrMayExist)
 	}
-	issue.Description = ADF(strings.TrimRight(in.Text, " \t\r\n") + "\n\n" + marker)
+	issue.Description = adfWithLastLine(strings.TrimRight(in.Text, " \t\r\n"), marker)
 	created, err := tr.api.CreateJiraIssue(ctx, issue)
 	if err == nil || refusedByJira(err) {
 		return created, false, err

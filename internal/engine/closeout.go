@@ -39,8 +39,7 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 	}
 	entries, err := r.Store.WorkItemEntries(ctx, w.Letter, w.Number, factory.KindSubissue)
 	if err != nil {
-		log.Error("read the sub-issues recorded for a merged work item", "err", err)
-		return
+		log.Error("read which sub-tasks of a merged work item were skipped; closing them all as completed", "err", err)
 	}
 	skipped := subissueKeys(entries, w.Ticket.Key, func(d factory.SubissueData) bool {
 		return d.Action == factory.SubissueSkipped
