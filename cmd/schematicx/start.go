@@ -208,14 +208,17 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 	}}}
 }
 
-// jiraTracker is the tracker of cfg's jira block reached through client, moving each project's tickets to the
-// statuses the project names.
+// jiraTracker is the tracker of cfg's jira block reached through client, moving each project's tickets and sub-tasks
+// to the statuses the project names.
 func jiraTracker(cfg config.Config, client *gateway.Client) jira.Tracker {
 	statuses := make(map[string]map[string]string, len(cfg.Jira.Projects))
+	subTaskStatuses := make(map[string]jira.SubTaskStatuses, len(cfg.Jira.Projects))
 	for _, p := range cfg.Jira.Projects {
 		statuses[p.Key] = p.Statuses
+		subTaskStatuses[p.Key] = jira.SubTaskStatuses{Done: p.SubtaskStatuses.Done, Dropped: p.SubtaskStatuses.Dropped}
 	}
-	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site).WithStatuses(statuses)
+	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site).WithStatuses(statuses).
+		WithSubTaskStatuses(subTaskStatuses)
 }
 
 // jiraComments comments on the tickets of cfg's jira block through client; nil without a jira block.

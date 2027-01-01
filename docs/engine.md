@@ -174,18 +174,20 @@ key (`ABC-13`). A work item whose ticket key has neither form gets a refusal fro
 tracker's keys don't name sub-tasks by number.
 
 A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
-instead. A Jira workflow may offer done only from In Progress, so a merged Jira sub-task takes a status named Done, else
-any done-category one not named Won't Do, Cancelled or Canceled. Without such a move it is set in progress and then done
-in the same order, and only then does it take one named so. When there is still no move to done, it stays there, and the
-agent is told that it is still open in the tracker. `skip_subissue` comments the reason, then sets the sub-task done as
-not planned; Jira takes a done-category status named Won't Do, else Cancelled or Canceled, else any done one, by way of
-In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) or the workflow offers no move to done
-(`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
+instead. A Jira sub-task moves only to the statuses its project's `subtask_statuses` names ([Jira](#jira)): `done` when
+its part is merged, `dropped` when it is skipped, each in one move; without the name it stays where it is, and one in
+Jira's done category is never moved. When the workflow offers no move to the named status, it stays where it is and
+the agent is told that it is still open in the tracker, naming the status wanted and the ones offered.
+`skip_subissue` comments the reason, then sets the sub-task done as not planned. When the tracker cannot set states
+(`ErrUnsupported`), the workflow offers no move to the status (`ErrNoFittingMove`), or a Jira project names no
+`dropped` status, the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
 still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits for it, in this run and
 the work item's later ones. Any other failure to close refuses the skip and records nothing, so it can be tried again.
+A Jira sub-task's progress is the factory's own record: one with a `merged` or `skipped` entry counts as merged or
+skipped whatever Jira shows, so an open sub-task in Jira never holds `finish` back or shows wrong on the page.
 When the merged work item ends, a sub-task a run recorded skipped that is still open is set done as not planned, the
-other open ones as completed, both by way of In Progress too. When the store cannot be read for what was skipped, that
-is logged and all of them are set done as completed.
+other open ones as completed. When the store cannot be read for what was skipped, that is logged and all of them are
+set done as completed.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
@@ -230,7 +232,9 @@ jira:
   capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once. Its
   optional `statuses` maps station keys to the name of a status as Jira shows it, such as
   `{ build: In Progress, review: In Review, end: Ready for QA }`; an empty name is refused. Without `statuses` no
-  ticket of the project is moved.
+  ticket of the project is moved. Its optional `subtask_statuses` names the status a sub-task moves to when its part is
+  merged (`done`) and when it is skipped (`dropped`), such as `{ done: Done, dropped: Won't Do }`; another key and an
+  empty name are refused. A sub-task whose status is not named stays where it is.
 - `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
 
 A ticket starts work the way a GitHub issue does, with two labels: `factory:<key>` names the factory, and the
@@ -297,7 +301,9 @@ by its key. The
 `subissue` entries of a Jira sub-task carry its `key` and `url`. Two tickets cannot get sub-tasks, and
 `create_subissue` answers why, creating nothing and letting the run finish without sub-issues: one of a project without a sub-task issue type, and one that is itself
 a sub-task. The gateway's account creates the sub-tasks, so a label it puts on one starts no work, as with any ticket
-([Jira](#jira)); one a trusted account adds does.
+([Jira](#jira)); one a trusted account adds does. A sub-task moves only to its project's `subtask_statuses`, in one move
+like a ticket's and never out of Jira's done category; without them no sub-task is moved. The factory's own record
+of a part, not the sub-task's status, tells whether it is merged or skipped.
 
 Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`),

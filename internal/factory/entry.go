@@ -233,7 +233,7 @@ type SubissueData struct {
 	// "" for a GitHub sub-issue.
 	Key string `json:"key,omitempty"`
 	URL string `json:"url,omitempty"`
-	// LeftOpen marks a skip the tracker could not close, so the sub-task counts as skipped while it shows open.
+	// LeftOpen marks a skip that left the sub-task where it was in the tracker; the skip counts all the same.
 	LeftOpen bool `json:"left_open,omitempty"`
 }
 

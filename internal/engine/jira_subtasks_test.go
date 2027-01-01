@@ -13,7 +13,9 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/jira"
@@ -486,22 +488,29 @@ func TestSubissueTools_RefuseAWorkItemWhoseTicketKeyNamesNoNumber(t *testing.T) 
 	}
 }
 
-// abc13Status is the name of the status of issue ABC-13 in api.
-func abc13Status(api *jiratest.API) string {
-	for _, issue := range api.Issues() {
-		if issue.Key == "ABC-13" {
-			return issue.Fields.Status.Name
-		}
+// doneWontDo names, for project ABC, Done for a merged part's sub-task and Won't Do for a skipped one's.
+var doneWontDo = map[string]jira.SubTaskStatuses{"ABC": {Done: "Done", Dropped: "Won't Do"}}
+
+// subTaskWorkflow offers every issue a move to In Progress, Won't Do and Done, the last two of Jira's done category.
+func subTaskWorkflow() []jira.Transition {
+	move := func(id, name, category string) jira.Transition {
+		return jira.Transition{ID: id, To: jira.Status{Name: name, StatusCategory: jira.StatusCategory{Key: category}}}
 	}
-	return ""
+	return []jira.Transition{
+		move("21", "In Progress", "indeterminate"), move("41", "Won't Do", "done"), move("31", "Done", "done"),
+	}
 }
 
-func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
-	t.Parallel()
+// abc13Moves is each transition POST api got for ABC-13, as "<key> <transition id>".
+func abc13Moves(api *jiratest.API) []string {
+	return slices.DeleteFunc(api.Posted(), func(p string) bool { return !strings.HasPrefix(p, "ABC-13 ") })
+}
 
-	// Given a build station on Jira's ABC-12 with its open sub-task ABC-13, a tracker without labels as the labeler,
-	// and a build agent that spawns implement, waits and merges its branch for 13
-	api := &jiratest.API{}
+// jiraMergeFixture is a build station on Jira's ABC-12 with its sub-task ABC-13 to do, in subTaskWorkflow, whose
+// tracker moves sub-tasks to statuses, and a build agent that spawns implement, waits and merges its branch for 13,
+// answering into dir.
+func jiraMergeFixture(t *testing.T, api *jiratest.API, statuses map[string]jira.SubTaskStatuses, dir string) fixture {
+	t.Helper()
 	f := jiraTicketFixture(t, api, &bytes.Buffer{},
 		factory.Station{
 			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
@@ -510,11 +519,22 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
 	api.Put("ABC-13", "alice")
 	api.MakeSubTaskOf("ABC-13", "ABC-12")
-	f.engine.Labels = jira.NewTracker(api, jiraSite)
+	api.SetWorkflow(subTaskWorkflow())
+	tracker := jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses).WithSubTaskStatuses(statuses)
+	f.engine.Tickets, f.engine.Labels = tracker, tracker
 	gitIn(t, f.personClone, "config", "user.name", "test")
 	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
-	dir := t.TempDir()
 	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(13, implementBranch))
+	return f
+}
+
+func TestMergeSubissue_MovesTheMergedJiraSubTaskToTheDoneStatusItsProjectNamesInOneMove(t *testing.T) {
+	t.Parallel()
+
+	// Given a build agent merging the branch for Jira sub-task ABC-13, whose project names Done for merged parts
+	api := &jiratest.API{}
+	dir := t.TempDir()
+	f := jiraMergeFixture(t, api, doneWontDo, dir)
 
 	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {
@@ -526,14 +546,15 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 	if !strings.Contains(subjects, "Merge #13: ABC-13\n") || strings.Contains(subjects, "Issue ABC-13") {
 		t.Errorf("commit subjects = %q, want Merge #13: ABC-13 and not the title", subjects)
 	}
-	// And the merge is answered without a problem, ABC-13 is in Done, and the merged entry names it by key and URL
+	// And the merge is answered without a problem, ABC-13 got the one move to Done, and the merged entry names it by key
+	// and URL
 	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
 	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "sub-issue ABC-13 ") ||
 		!strings.HasSuffix(text, "is done.") {
 		t.Errorf("answer = %+v, want that ABC-13 is done and nothing more", answer)
 	}
-	if status := abc13Status(api); status != "Done" {
-		t.Errorf("status of ABC-13 = %q, want Done", status)
+	if diff := cmp.Diff([]string{"ABC-13 31"}, abc13Moves(api)); diff != "" {
+		t.Errorf("moves of ABC-13 (-want +got):\n%s", diff)
 	}
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
 	want := []factory.SubissueData{{
@@ -544,268 +565,77 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 	}
 }
 
-func TestMergeSubissue_MovesAJiraSubTaskToDoneThroughInProgress(t *testing.T) {
+func TestMergeSubissue_MovesNoJiraSubTaskWithoutSubtaskStatuses(t *testing.T) {
 	t.Parallel()
 
-	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers Done only from In
-	// Progress, and a build agent that spawns implement, waits and merges its branch for 13
+	// Given a build agent merging the branch for Jira sub-task ABC-13, whose project names no sub-task statuses
 	api := &jiratest.API{}
-	f := jiraTicketFixture(t, api, &bytes.Buffer{},
-		factory.Station{
-			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
-			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
-		},
-		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
-	api.Put("ABC-13", "alice")
-	api.MakeSubTaskOf("ABC-13", "ABC-12")
-	tracker := jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
-	f.engine.Tickets, f.engine.Labels = tracker, tracker
-	gitIn(t, f.personClone, "config", "user.name", "test")
-	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
-	mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
-
-	// When the engine runs once
-	if err := f.engine.RunOnce(t.Context()); err != nil {
-		t.Fatalf("RunOnce: %v", err)
-	}
-
-	// Then ABC-13 is in Done
-	if status := abc13Status(api); status != "Done" {
-		t.Errorf("status of ABC-13 = %q, want Done", status)
-	}
-}
-
-// perStatus is a Jira that offers an issue only the moves to the statuses offers names for its own status.
-type perStatus struct {
-	*jiratest.API
-	offers map[string][]string
-}
-
-// newPerStatus is a perStatus over api, whose workflow has the statuses In Progress, In Review, Won't Do, Completed and
-// Done.
-func newPerStatus(api *jiratest.API, offers map[string][]string) *perStatus {
-	move := func(id, name, category string) jira.Transition {
-		return jira.Transition{ID: id, To: jira.Status{Name: name, StatusCategory: jira.StatusCategory{Key: category}}}
-	}
-	api.SetWorkflow([]jira.Transition{
-		move("21", "In Progress", "indeterminate"), move("22", "In Review", "indeterminate"),
-		move("41", "Won't Do", "done"), move("51", "Completed", "done"), move("31", "Done", "done"),
-	})
-	return &perStatus{API: api, offers: offers}
-}
-
-func (p *perStatus) Transitions(ctx context.Context, key string) ([]jira.Transition, error) {
-	issue, err := p.GetIssue(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	all, err := p.API.Transitions(ctx, key)
-	return slices.DeleteFunc(all, func(t jira.Transition) bool {
-		return !slices.Contains(p.offers[issue.Fields.Status.Name], t.To.Name)
-	}), err
-}
-
-func TestMergeSubissue_MovesAJiraSubTaskToTheDoneStatusItsWorkflowReaches(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		offers map[string][]string
-		want   string
-	}{
-		{
-			"Done only from In Progress, Won't Do from To Do",
-			map[string][]string{"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"}},
-			"Done",
-		},
-		{
-			"Completed only from To Do",
-			map[string][]string{"To Do": {"In Progress", "Won't Do", "Completed"}, "In Progress": {"In Review"}},
-			"Completed",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, a workflow offering tt.offers, and a
-			// build agent that spawns implement, waits and merges its branch for 13
-			api := &jiratest.API{}
-			f := jiraTicketFixture(t, api, &bytes.Buffer{},
-				factory.Station{
-					Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
-					Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
-				},
-				factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
-			api.Put("ABC-13", "alice")
-			api.MakeSubTaskOf("ABC-13", "ABC-12")
-			tracker := jira.NewTracker(newPerStatus(api, tt.offers), jiraSite)
-			f.engine.Tickets, f.engine.Labels = tracker, tracker
-			gitIn(t, f.personClone, "config", "user.name", "test")
-			gitIn(t, f.personClone, "config", "user.email", "test@example.com")
-			mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
-
-			// When the engine runs once
-			if err := f.engine.RunOnce(t.Context()); err != nil {
-				t.Fatalf("RunOnce: %v", err)
-			}
-
-			// Then ABC-13 is in tt.want
-			if status := abc13Status(api); status != tt.want {
-				t.Errorf("status of ABC-13 = %q, want %s", status, tt.want)
-			}
-		})
-	}
-}
-
-func TestMergeSubissue_SaysAJiraSubTaskStaysOpenWhenItsWorkflowOffersNoMoveToDone(t *testing.T) {
-	t.Parallel()
-
-	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers no done status, and
-	// a build agent that spawns implement, waits and merges its branch for 13
-	api := &jiratest.API{}
-	f := jiraTicketFixture(t, api, &bytes.Buffer{},
-		factory.Station{
-			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
-			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
-		},
-		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
-	api.Put("ABC-13", "alice")
-	api.MakeSubTaskOf("ABC-13", "ABC-12")
-	tracker := jira.NewTracker(newPerStatus(api, map[string][]string{"To Do": {"In Progress"}}), jiraSite)
-	f.engine.Tickets, f.engine.Labels = tracker, tracker
-	gitIn(t, f.personClone, "config", "user.name", "test")
-	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
 	dir := t.TempDir()
-	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(13, implementBranch))
+	f := jiraMergeFixture(t, api, nil, dir)
 
 	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the merge is accepted, saying that ABC-13 stays open in the tracker
-	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
-	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "ABC-13 stays open in the tracker") {
-		t.Errorf("answer = %+v, want it accepted saying ABC-13 stays open in the tracker", answer)
+	// Then the merge is accepted and recorded, and ABC-13 got no move
+	if answer := readToolAnswer(t, filepath.Join(dir, "merge-0")); answer.IsError {
+		t.Errorf("answer = %+v, want it accepted", answer)
+	}
+	if entries := subissueEntries(t, f); len(entries) != 1 || entries[0].Action != "merged" {
+		t.Errorf("subissue entries = %+v, want one merged", entries)
+	}
+	if moves := abc13Moves(api); len(moves) != 0 {
+		t.Errorf("moves of ABC-13 = %v, want none", moves)
 	}
 }
 
-func TestSkipSubissue_ClosesAJiraSubTaskThroughInProgress(t *testing.T) {
+func TestMergeSubissue_SaysAJiraSubTaskStaysOpenWhenItsWorkflowOffersNoMoveToTheDoneStatus(t *testing.T) {
 	t.Parallel()
 
-	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers Done only from In Progress
+	// Given a build agent merging the branch for Jira sub-task ABC-13, whose project names Done for merged parts and
+	// whose workflow offers only In Progress
 	api := &jiratest.API{}
-	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
-	f = subTaskToolsFixture(t, f, &jiratest.Stepwise{API: api}, newSubIssuesGitHub())
-	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
-	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
+	dir := t.TempDir()
+	f := jiraMergeFixture(t, api, doneWontDo, dir)
+	api.SetWorkflow(subTaskWorkflow()[:1])
 
-	// When the agent creates sub-task ABC-13 and skips it
-	answers := answerTexts(toolsRun(t, f,
-		toolCall{"create_subissue", subissueArgs("Add the label")},
-		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
-	))
-
-	// Then it is answered as closed, and ABC-13 is in Done
-	if want := "Skipped sub-issue ABC-13 Add the label: it is closed as not planned."; answers[1] != want {
-		t.Errorf("skip_subissue = %q, want %q", answers[1], want)
-	}
-	if status := abc13Status(api); status != "Done" {
-		t.Errorf("status of ABC-13 = %q, want Done", status)
-	}
-}
-
-func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemThroughInProgress(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1 from ABC-12 whose PR #5 is merged, with its sub-task ABC-13 to do, and a workflow that offers Done only
-	// from In Progress
-	api := &jiratest.API{}
-	f := mirroredPRFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true)}, station("a", to(factory.End)))
-	api.Put("ABC-13", "alice")
-	api.MakeSubTaskOf("ABC-13", "ABC-12")
-	f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
-	scriptedClaude(t, f.engine, "finish_ok")
-
-	// When G-1 ends
+	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then ABC-13 is in Done
-	if status := abc13Status(api); status != "Done" {
-		t.Errorf("status of ABC-13 = %q, want Done", status)
+	// Then the merge is accepted, saying that ABC-13 stays open in the tracker, which offers no move to Done, and
+	// ABC-13 got no move
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "ABC-13 stays open in the tracker") ||
+		!strings.Contains(text, "to Done") {
+		t.Errorf("answer = %+v, want it accepted saying ABC-13 stays open with no move to Done", answer)
+	}
+	if moves := abc13Moves(api); len(moves) != 0 {
+		t.Errorf("moves of ABC-13 = %v, want none", moves)
 	}
 }
 
-func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemInTheDoneStatusItsWorkflowReaches(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name   string
-		offers map[string][]string
-		want   string
-	}{
-		{
-			"Done only from In Progress, Won't Do from To Do",
-			map[string][]string{"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"}},
-			"Done",
-		},
-		{
-			"Done only from To Do",
-			map[string][]string{"To Do": {"In Progress", "Won't Do", "Done"}, "In Progress": {"Won't Do"}},
-			"Done",
-		},
-		{
-			"Completed only from To Do",
-			map[string][]string{"To Do": {"In Progress", "Won't Do", "Completed"}, "In Progress": {"In Review"}},
-			"Completed",
-		},
-		{
-			"Won't Do before Completed from In Progress",
-			map[string][]string{"To Do": {"In Progress"}, "In Progress": {"Won't Do", "Completed"}},
-			"Completed",
-		},
-		{"Won't Do only, from To Do", map[string][]string{"To Do": {"Won't Do"}}, "Won't Do"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Given G-1 from ABC-12 whose PR #5 is merged, with its sub-task ABC-13 to do, and a workflow offering tt.offers
-			api := &jiratest.API{}
-			f := mirroredPRFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true)}, station("a", to(factory.End)))
-			api.Put("ABC-13", "alice")
-			api.MakeSubTaskOf("ABC-13", "ABC-12")
-			f.engine.Tickets = jira.NewTracker(newPerStatus(api, tt.offers), jiraSite)
-			scriptedClaude(t, f.engine, "finish_ok")
-
-			// When G-1 ends
-			if err := f.engine.RunOnce(t.Context()); err != nil {
-				t.Fatalf("RunOnce: %v", err)
-			}
-
-			// Then ABC-13 is in tt.want
-			if status := abc13Status(api); status != tt.want {
-				t.Errorf("status of ABC-13 = %q, want %s", status, tt.want)
-			}
-		})
-	}
-}
-
-func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
-	t.Parallel()
-
-	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers Done and Won't Do
-	api := &jiratest.API{}
-	f := jiraPlanFixture(t, api, newSubIssuesGitHub())
+// jiraSkipFixture is jiraPlanFixture for a plan station that may skip, in subTaskWorkflow, whose tracker moves
+// sub-tasks to statuses.
+func jiraSkipFixture(t *testing.T, api *jiratest.API, statuses map[string]jira.SubTaskStatuses) fixture {
+	t.Helper()
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	f = subTaskToolsFixture(t, f, api, newSubIssuesGitHub())
+	f.engine.Tickets = jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses).WithSubTaskStatuses(statuses)
 	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
 	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
-	done := jira.StatusCategory{Key: "done"}
-	api.SetWorkflow(append(jiratest.Workflow(), jira.Transition{
-		ID: "41", To: jira.Status{Name: "Won't Do", StatusCategory: done},
-	}))
+	api.SetWorkflow(subTaskWorkflow())
+	return f
+}
+
+func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToTheDroppedStatusInOneMove(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose project names Won't Do for skipped parts
+	api := &jiratest.API{}
+	f := jiraSkipFixture(t, api, doneWontDo)
 
 	// When the agent creates sub-task ABC-13 and skips it
 	answers := toolsRun(t, f,
@@ -813,7 +643,7 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
 		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
 	)
 
-	// Then ABC-13 got the skip comment and is in Won't Do
+	// Then ABC-13 got the skip comment and the one move to Won't Do
 	if want := "Skipped sub-issue ABC-13 Add the label: it is closed as not planned."; answers[1].IsError ||
 		answers[1].Content[0].Text != want {
 		t.Errorf("skip_subissue = %+v, want %q", answers[1], want)
@@ -822,20 +652,97 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
 	if len(comments) != 1 || !strings.HasPrefix(jira.Markdown(comments[0].Body), "Skipped: covered by ABC-14") {
 		t.Errorf("comments on ABC-13 = %+v, want one starting Skipped: covered by ABC-14", comments)
 	}
-	if status := abc13Status(api); status != "Won't Do" {
-		t.Errorf("status of ABC-13 = %q, want Won't Do", status)
+	if diff := cmp.Diff([]string{"ABC-13 41"}, abc13Moves(api)); diff != "" {
+		t.Errorf("moves of ABC-13 (-want +got):\n%s", diff)
 	}
 }
 
-func TestSkipSubissue_LeavesOpenAndRecordsAJiraSubTaskWhoseWorkflowOffersNoDoneMove(t *testing.T) {
+func TestSkipSubissue_LeavesAJiraSubTaskWhereItIsWithoutSubtaskStatusesAndCountsItAsSkipped(t *testing.T) {
 	t.Parallel()
 
-	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers only In Progress
+	// Given a plan station on Jira's ABC-12 that may skip and start sub-issues, whose project names no sub-task statuses
 	api := &jiratest.API{}
-	f := jiraPlanFixture(t, api, newSubIssuesGitHub())
-	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
-	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
-	api.SetWorkflow(jiratest.Workflow()[:1])
+	f := jiraSkipFixture(t, api, nil)
+
+	// When the agent creates sub-task ABC-13, skips it, skips it again, lists the sub-issues and finishes
+	answers := answerTexts(toolsRun(t, f,
+		toolCall{"create_subissue", subissueArgs("Add the label")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+		toolCall{"list_subissues", "{}"},
+		toolCall{"finish", fakeclaude.OKFinishArgs},
+	))
+
+	// Then the skip is accepted saying ABC-13 stays open, as its project names no status for it, and recorded left open;
+	// ABC-13 got no move, the second skip answers it already skipped, it is listed skipped, and finish is accepted
+	if !strings.HasPrefix(answers[1], "Skipped sub-issue ABC-13 ") || !strings.Contains(answers[1], "stays open") ||
+		!strings.Contains(answers[1], "names no status") {
+		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open as no status is named", answers[1])
+	}
+	if moves := abc13Moves(api); len(moves) != 0 {
+		t.Errorf("moves of ABC-13 = %v, want none", moves)
+	}
+	if want := "ABC-13 is already skipped; nothing more to do."; answers[2] != want {
+		t.Errorf("second skip_subissue = %q, want %q", answers[2], want)
+	}
+	if answers[3] != "ABC-13 [skipped] Add the label" {
+		t.Errorf("list_subissues = %q, want ABC-13 [skipped] Add the label", answers[3])
+	}
+	if strings.HasPrefix(answers[4], "refused: ") {
+		t.Errorf("finish = %q, want it accepted", answers[4])
+	}
+	if entries := subissueEntries(t, f); len(entries) != 2 || entries[1].Action != "skipped" || !entries[1].LeftOpen {
+		t.Errorf("subissue entries = %+v, want created then skipped left open", entries)
+	}
+}
+
+func TestSkipSubissue_CountsASkippedJiraSubTaskAsSkippedThoughAPersonReopenedItInJira(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 whose project names Won't Do for skipped parts, where a failed run created
+	// sub-task ABC-13 and skipped it, moving it to Won't Do, and a person then moved it back to In Progress
+	api := &jiratest.API{}
+	f := jiraSkipFixture(t, api, doneWontDo)
+	dir := t.TempDir()
+	fakeClaudeScript(t, f.engine, "tool create_subissue '"+subissueArgs("Add the label")+"' '"+
+		filepath.Join(dir, "create")+"'\ntool skip_subissue '"+skipArgs(13, "covered by ABC-14")+"' '"+
+		filepath.Join(dir, "skip")+"'\nexit 1")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if skip := readToolAnswer(t, filepath.Join(dir, "skip")); skip.IsError {
+		t.Fatalf("skip_subissue = %+v, want it accepted", skip)
+	}
+	if err := api.Transition(t.Context(), "ABC-13", "21"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When G-1 is retried and its agent lists the sub-issues and finishes
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	answers := answerTexts(toolsRun(t, f,
+		toolCall{"list_subissues", "{}"},
+		toolCall{"finish", fakeclaude.OKFinishArgs},
+	))
+
+	// Then ABC-13 is listed as skipped and finish is accepted
+	if answers[0] != "ABC-13 [skipped] Add the label" {
+		t.Errorf("list_subissues = %q, want ABC-13 [skipped] Add the label", answers[0])
+	}
+	if strings.HasPrefix(answers[1], "refused: ") {
+		t.Errorf("finish = %q, want it accepted", answers[1])
+	}
+}
+
+func TestSkipSubissue_LeavesAJiraSubTaskWhereItIsWhenItsWorkflowOffersNoMoveToTheDroppedStatus(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose project names Won't Do for skipped parts and whose
+	// workflow offers only In Progress
+	api := &jiratest.API{}
+	f := jiraSkipFixture(t, api, doneWontDo)
+	api.SetWorkflow(subTaskWorkflow()[:1])
 
 	// When the agent creates sub-task ABC-13, skips it and lists the sub-issues
 	answers := answerTexts(toolsRun(t, f,
@@ -844,17 +751,56 @@ func TestSkipSubissue_LeavesOpenAndRecordsAJiraSubTaskWhoseWorkflowOffersNoDoneM
 		toolCall{"list_subissues", "{}"},
 	))
 
-	// Then ABC-13 got the comment, gets no further than In Progress, and is listed as skipped
+	// Then ABC-13 got the comment and no move, not even to In Progress, the skip is accepted saying it stays open with no
+	// move to Won't Do, and it is listed as skipped
 	if len(api.CommentsOn("ABC-13")) != 1 {
 		t.Errorf("comments on ABC-13 = %+v, want one", api.CommentsOn("ABC-13"))
 	}
-	if status := abc13Status(api); status != "In Progress" {
-		t.Errorf("status of ABC-13 = %q, want In Progress", status)
+	if moves := abc13Moves(api); len(moves) != 0 {
+		t.Errorf("moves of ABC-13 = %v, want none", moves)
 	}
-	if !strings.HasPrefix(answers[1], "Skipped sub-issue ABC-13 ") || !strings.Contains(answers[1], "stays open in the tracker") {
-		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open", answers[1])
+	if !strings.HasPrefix(answers[1], "Skipped sub-issue ABC-13 ") || !strings.Contains(answers[1], "stays open") ||
+		!strings.Contains(answers[1], "Won't Do") {
+		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open with no move to Won't Do", answers[1])
 	}
 	if answers[2] != "ABC-13 [skipped] Add the label" {
 		t.Errorf("list_subissues = %q, want ABC-13 [skipped] Add the label", answers[2])
+	}
+}
+
+func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemOnlyToTheStatusItsProjectNames(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		statuses map[string]jira.SubTaskStatuses
+		want     []string
+	}{
+		{"done named", doneWontDo, []string{"ABC-13 31"}},
+		{"no sub-task statuses", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 from ABC-12 whose PR #5 is merged, with its sub-task ABC-13 to do, and tt.statuses
+			api := &jiratest.API{}
+			f := mirroredPRFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true)}, station("a", to(factory.End)))
+			api.Put("ABC-13", "alice")
+			api.MakeSubTaskOf("ABC-13", "ABC-12")
+			api.SetWorkflow(subTaskWorkflow())
+			f.engine.Tickets = jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses).WithSubTaskStatuses(tt.statuses)
+			scriptedClaude(t, f.engine, "finish_ok")
+
+			// When G-1 ends
+			if err := f.engine.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then ABC-13 got tt.want's moves
+			if diff := cmp.Diff(tt.want, abc13Moves(api), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("moves of ABC-13 (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

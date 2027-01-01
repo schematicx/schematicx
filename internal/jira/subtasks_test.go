@@ -542,3 +542,143 @@ func TestTracker_ASubTaskTheFactoryLabelledStartsNoWorkButOneATrustedAccountLabe
 		})
 	}
 }
+
+// subTaskWorkflow offers a sub-task a move to In Progress, Done and Won't Do, the last two of Jira's done category.
+func subTaskWorkflow() []jira.Transition {
+	return []jira.Transition{
+		{ID: "21", To: jira.Status{Name: "In Progress", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}},
+		{ID: "41", To: jira.Status{Name: "Won't Do", StatusCategory: jira.StatusCategory{Key: "done"}}},
+		{ID: "31", To: jira.Status{Name: "Done", StatusCategory: jira.StatusCategory{Key: "done"}}},
+	}
+}
+
+// subTaskTracker is a fake holding ABC-2, to do, a sub-task of ABC-1, offering subTaskWorkflow, and a tracker moving
+// project ABC's sub-tasks to statuses.
+func subTaskTracker(t *testing.T, statuses jira.SubTaskStatuses) (*jiratest.API, jira.Tracker) {
+	t.Helper()
+	fake, tracker := subTaskSite(t)
+	fake.Put("ABC-2", "acc-ann")
+	fake.MakeSubTaskOf("ABC-2", "ABC-1")
+	fake.SetWorkflow(subTaskWorkflow())
+	return fake, tracker.WithSubTaskStatuses(map[string]jira.SubTaskStatuses{"ABC": statuses})
+}
+
+func TestTracker_SetStateMovesASubTaskToTheStatusItsProjectNamesForItsPartInOneMove(t *testing.T) {
+	tests := []struct {
+		name   string
+		reason ticket.DoneReason
+		want   string
+	}{
+		{"a merged part to done", ticket.Completed, "ABC-2 31"},
+		{"a skipped part to dropped", ticket.NotPlanned, "ABC-2 41"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given sub-task ABC-2 in To Do, whose project names Done for merged parts and Won't Do for skipped ones
+			fake, tracker := subTaskTracker(t, jira.SubTaskStatuses{Done: "Done", Dropped: "Won't Do"})
+
+			// When it is set done for its part with tt.reason
+			err := tracker.SetState(t.Context(), "ABC-2", ticket.StateChange{
+				State: factory.Done, Reason: tt.reason, SubTask: true,
+			})
+			// Then Jira got the one move to the status named for it
+			if err != nil {
+				t.Fatalf("SetState = %v, want nil", err)
+			}
+			if diff := cmp.Diff([]string{tt.want}, fake.Posted()); diff != "" {
+				t.Errorf("moves (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// unreachable is an API any call on which panics, for a tracker that is to call Jira not at all.
+type unreachable struct{ jira.API }
+
+func TestTracker_SetStateCallsJiraNotAtAllForASubTaskWhoseStatusIsNotNamed(t *testing.T) {
+	tests := []struct {
+		name     string
+		statuses map[string]jira.SubTaskStatuses
+		change   ticket.StateChange
+	}{
+		{"no sub-task statuses", nil, ticket.StateChange{State: factory.Done, Reason: ticket.Completed, SubTask: true}},
+		{
+			"a skipped part with only done named",
+			map[string]jira.SubTaskStatuses{"ABC": {Done: "Done"}},
+			ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned, SubTask: true},
+		},
+		{
+			"a merged part with only dropped named",
+			map[string]jira.SubTaskStatuses{"ABC": {Dropped: "Won't Do"}},
+			ticket.StateChange{State: factory.Done, Reason: ticket.Completed, SubTask: true},
+		},
+		{
+			"another project's statuses",
+			map[string]jira.SubTaskStatuses{"XYZ": {Done: "Done", Dropped: "Won't Do"}},
+			ticket.StateChange{State: factory.Done, Reason: ticket.Completed, SubTask: true},
+		},
+		{
+			"a sub-task set in progress",
+			map[string]jira.SubTaskStatuses{"ABC": {Done: "Done", Dropped: "Won't Do"}},
+			ticket.StateChange{State: factory.InProgress, SubTask: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given a tracker over a Jira that must not be reached, with tt.statuses
+			tracker := jira.NewTracker(unreachable{}, site).WithSubTaskStatuses(tt.statuses)
+
+			// When sub-task ABC-2 is set as tt.change says
+			err := tracker.SetState(t.Context(), "ABC-2", tt.change)
+			// Then it answers nil without reaching Jira
+			if err != nil {
+				t.Errorf("SetState = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestTracker_SetStateLeavesASubTaskInJirasDoneCategory(t *testing.T) {
+	// Given sub-task ABC-2 already in Won't Do, whose project names Done for merged parts
+	fake, tracker := subTaskTracker(t, jira.SubTaskStatuses{Done: "Done", Dropped: "Won't Do"})
+	if err := tracker.SetState(t.Context(), "ABC-2", ticket.StateChange{
+		State: factory.Done, Reason: ticket.NotPlanned, SubTask: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When it is set done for its part as merged
+	err := tracker.SetState(t.Context(), "ABC-2", ticket.StateChange{
+		State: factory.Done, Reason: ticket.Completed, SubTask: true,
+	})
+	// Then it stays in Won't Do: Jira got no move but the first
+	if err != nil {
+		t.Fatalf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{"ABC-2 41"}, fake.Posted()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveForASubTaskWhoseDoneStatusIsNotOffered(t *testing.T) {
+	// Given sub-task ABC-2 in To Do, whose project names Closed for merged parts, which its workflow does not offer
+	fake, tracker := subTaskTracker(t, jira.SubTaskStatuses{Done: "Closed"})
+
+	// When it is set done for its part as merged
+	err := tracker.SetState(t.Context(), "ABC-2", ticket.StateChange{
+		State: factory.Done, Reason: ticket.Completed, SubTask: true,
+	})
+
+	// Then it answers a ticket.ErrNoFittingMove naming Closed and the statuses offered, and Jira got no move
+	var noMove *ticket.NoFittingMoveError
+	if !errors.As(err, &noMove) || !errors.Is(err, ticket.ErrNoFittingMove) {
+		t.Fatalf("SetState = %v, want a *ticket.NoFittingMoveError", err)
+	}
+	want := ticket.NoFittingMoveError{Ticket: "ABC-2", Wanted: "Closed", Offered: []string{"In Progress", "Won't Do", "Done"}}
+	if diff := cmp.Diff(want, *noMove); diff != "" {
+		t.Errorf("error (-want +got):\n%s", diff)
+	}
+	if moves := fake.Posted(); len(moves) != 0 {
+		t.Errorf("moves = %v, want none", moves)
+	}
+}

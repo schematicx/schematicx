@@ -923,6 +923,30 @@ func TestLoad_ReadsTheStatusAJiraProjectNamesPerStation(t *testing.T) {
 	}
 }
 
+func TestLoad_ReadsTheSubTaskStatusesAJiraProjectNames(t *testing.T) {
+	// Given a config whose jira project ABC names Done for merged parts and Won't Do for skipped ones
+	content := jiraRepos + `jira:
+  site: https://acme.atlassian.net
+  projects:
+    - key: ABC
+      repo: acme/widgets
+      subtask_statuses: { done: Done, dropped: "Won't Do" }
+`
+
+	// When loading it
+	got, err := loadConfig(t, content)
+	// Then the project holds those sub-task statuses
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []JiraProject{{Key: "ABC", Repo: "acme/widgets", SubtaskStatuses: SubtaskStatuses{
+		Done: "Done", Dropped: "Won't Do",
+	}}}
+	if diff := cmp.Diff(want, got.Jira.Projects); diff != "" {
+		t.Errorf("projects (-want +got):\n%s", diff)
+	}
+}
+
 func TestLoad_ReadsNoJiraWithoutTheBlock(t *testing.T) {
 	// Given a config without a jira block
 	content := jiraRepos
@@ -970,6 +994,18 @@ func TestLoad_RefusesAWrongJiraBlockNamingWhatIsWrong(t *testing.T) {
 		{
 			"a status that is no name", site + "  projects: [{ key: ABC, repo: acme/widgets, statuses: { build: [x] } }]\n",
 			"ABC",
+		},
+		{
+			"a sub-task status key other than done or dropped", site + "  projects: [{ key: ABC, repo: acme/widgets, " +
+				"subtask_statuses: { closed: Done } }]\n", "closed",
+		},
+		{
+			"an empty sub-task status name", site + "  projects: [{ key: ABC, repo: acme/widgets, " +
+				"subtask_statuses: { done: '' } }]\n", "ABC",
+		},
+		{
+			"sub-task statuses that are no mapping", site + "  projects: [{ key: ABC, repo: acme/widgets, " +
+				"subtask_statuses: Done }]\n", "ABC",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
