@@ -148,17 +148,33 @@ type Local struct {
 	// ReportRetry is how long it waits to send a report again after Jobs failed to take it; zero means
 	// DefaultReportRetry.
 	ReportRetry time.Duration
+	// KeyEnv is the name of the environment variable Local's key came from, named when the engine refuses the key;
+	// "" names none.
+	KeyEnv string
 
-	mu        sync.Mutex
-	announced Announcement
+	mu            sync.Mutex
+	announced     Announcement
+	keyRefusedLog keyRefusedLog
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
 // has sent its end, or failed to within twice ShutdownReportLimit. Once Drain closes it returns, as well, when its
-// drain is over, or at once when Drain closes before the announcement was taken. Its error is only Jobs' failing to
-// take the announcement; a failed take is logged and tried again after TakeRetry, since the engine goes on counting
-// Local's places.
+// drain is over, or at once when Drain closes before the announcement was taken. Its error is Jobs' failing to take the
+// announcement, or one errors.Is reports as ErrWrongKey when the engine refused Local's key during a drain: the engine
+// takes no report from it any more, so it stops its turns and actions at once, as when ctx ends. A failed take is
+// logged and tried again after TakeRetry, since the engine goes on counting Local's places.
 func (l *Local) Run(ctx context.Context) error {
+	ctx, stopAll := context.WithCancelCause(ctx)
+	defer stopAll(nil)
+	err := l.serve(ctx, stopAll)
+	if cause := context.Cause(ctx); errors.Is(cause, ErrWrongKey) {
+		return cause
+	}
+	return err
+}
+
+// serve is Run under ctx, which drain ends with stopAll when the engine refuses Local's key.
+func (l *Local) serve(ctx context.Context, stopAll context.CancelCauseFunc) error {
 	places := l.Places
 	if places <= 0 {
 		places = 1
@@ -185,7 +201,7 @@ func (l *Local) Run(ctx context.Context) error {
 	takingCtx, stopTaking := context.WithCancel(ctx)
 	var actions sync.WaitGroup
 	actions.Go(func() { l.takeActions(ctx, takingCtx, &actions, &busy) })
-	actions.Go(func() { l.drain(takingCtx, stopTaking, &busy) })
+	actions.Go(func() { l.drain(takingCtx, stopTaking, stopAll, &busy) })
 	actions.Go(func() { l.announceAgain(takingCtx) })
 	defer func() {
 		stopTaking()
@@ -194,7 +210,7 @@ func (l *Local) Run(ctx context.Context) error {
 	for {
 		jobID, req, ok, err := l.Jobs.TakeJob(takingCtx, l.holder())
 		if err != nil {
-			l.logger().Error("take a job; trying again", "err", err)
+			l.logFailure(err, "take a job; trying again")
 			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return nil
 			}
@@ -219,7 +235,8 @@ func (l *Local) Run(ctx context.Context) error {
 // announce sends Local's first announcement, a, unless Drain closes first: a runner told to stop before the engine
 // heard of it offers it no places, and answers false without error. When Drain cancels the announcement under way, the
 // engine may have taken it all the same, so it announces a draining within ShutdownReportLimit: once the engine took
-// that, it answers true and Run serves what the engine holds for it as in any drain, and otherwise false.
+// that, it answers true and Run serves what the engine holds for it as in any drain, and otherwise false, with the
+// error when the engine refused the key.
 func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 	announceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -236,8 +253,8 @@ func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 	default:
 	}
 	err := l.Jobs.Announce(announceCtx, l.holder(), a)
-	if err != nil && announceCtx.Err() != nil && ctx.Err() == nil {
-		return l.announceDrainingAfterAnUnansweredAnnouncement(ctx, a), nil
+	if err != nil && !errors.Is(err, ErrWrongKey) && announceCtx.Err() != nil && ctx.Err() == nil {
+		return l.announceDrainingAfterAnUnansweredAnnouncement(ctx, a)
 	}
 	if err != nil {
 		return false, fmt.Errorf("announce runner %s: %w", l.holder(), err)
@@ -246,8 +263,8 @@ func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 }
 
 // announceDrainingAfterAnUnansweredAnnouncement announces a, draining, within ShutdownReportLimit, and reports
-// whether the engine took it.
-func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Context, a Announcement) bool {
+// whether the engine took it. Its error is the engine's refusal of Local's key; any other failure is only logged.
+func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Context, a Announcement) (bool, error) {
 	limit := l.ShutdownReportLimit
 	if limit <= 0 {
 		limit = DefaultShutdownReportLimit
@@ -255,11 +272,15 @@ func (l *Local) announceDrainingAfterAnUnansweredAnnouncement(ctx context.Contex
 	drainCtx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	a.Draining = true
-	if err := l.Jobs.Announce(drainCtx, l.holder(), a); err != nil {
-		l.logger().Info("stopped before the engine took the runner's announcement", "err", err)
-		return false
+	err := l.Jobs.Announce(drainCtx, l.holder(), a)
+	if errors.Is(err, ErrWrongKey) {
+		return false, fmt.Errorf("drain runner %s: %w", l.holder(), err)
 	}
-	return true
+	if err != nil {
+		l.logger().Info("stopped before the engine took the runner's announcement", "err", err)
+		return false, nil
+	}
+	return true, nil
 }
 
 // setAnnounced keeps a as the announcement Local sends again.
@@ -279,7 +300,12 @@ func (l *Local) lastAnnounced() Announcement {
 // sent at the next round. An engine ignores one without draining once the session announced itself draining.
 func (l *Local) announceAgain(takingCtx context.Context) {
 	for wait(takingCtx, l.AnnounceEvery, DefaultAnnounceEvery) {
-		if err := l.Jobs.Announce(takingCtx, l.holder(), l.lastAnnounced()); err != nil && takingCtx.Err() == nil {
+		err := l.Jobs.Announce(takingCtx, l.holder(), l.lastAnnounced())
+		switch {
+		case err == nil || takingCtx.Err() != nil:
+		case errors.Is(err, ErrWrongKey):
+			l.keyRefused(err)
+		default:
 			l.logger().Warn("announce the runner again; trying at the next round", "err", err)
 		}
 	}
@@ -287,8 +313,9 @@ func (l *Local) announceAgain(takingCtx context.Context) {
 
 // drain waits for Drain to close, then announces the runner draining, and ends the taking with stopTaking once Jobs answer
 // that no run holds a place and busy is idle, asking every DrainPoll. It returns when takingCtx ends. A failed
-// announcement or question is logged and tried again at the next poll.
-func (l *Local) drain(takingCtx context.Context, stopTaking func(), busy *busyCount) {
+// announcement or question is logged and tried again at the next poll, unless the engine refused the runner's key:
+// then it ends everything with stopAll, with that refusal as the cause, and the taking.
+func (l *Local) drain(takingCtx context.Context, stopTaking func(), stopAll context.CancelCauseFunc, busy *busyCount) {
 	select {
 	case <-l.Drain:
 	case <-takingCtx.Done():
@@ -299,23 +326,34 @@ func (l *Local) drain(takingCtx context.Context, stopTaking func(), busy *busyCo
 	l.setAnnounced(a)
 	announced := false
 	for {
+		var err error
 		if !announced {
-			if err := l.Jobs.Announce(takingCtx, l.holder(), a); err != nil {
-				l.logger().Error("announce the runner draining; trying again", "err", err)
-			} else {
+			if err = l.Jobs.Announce(takingCtx, l.holder(), a); err == nil {
 				announced = true
 				l.logger().Info("draining: the running agents finish, no new run starts")
 			}
 		}
-		if announced && busy.idle() {
-			held, err := l.Jobs.HeldPlaces(takingCtx, l.holder())
-			switch {
-			case err != nil:
-				l.logger().Error("ask how many runs hold the runner's places; trying again", "err", err)
-			case held == 0 && busy.idle():
+		if announced {
+			// Asked also while busy, so a refused key is seen while a silent agent runs.
+			idle := busy.idle()
+			var held int
+			held, err = l.Jobs.HeldPlaces(takingCtx, l.holder())
+			if err == nil && held == 0 && idle && busy.idle() {
 				stopTaking()
 				return
 			}
+		}
+		switch {
+		case errors.Is(err, ErrWrongKey):
+			l.keyRefused(err)
+			l.logger().Info("stopping the running agents and the runner")
+			stopAll(fmt.Errorf("drain runner %s: %w", l.holder(), err))
+			stopTaking()
+			return
+		case err != nil && !announced:
+			l.logger().Error("announce the runner draining; trying again", "err", err)
+		case err != nil:
+			l.logger().Error("ask how many runs hold the runner's places; trying again", "err", err)
 		}
 		if !wait(takingCtx, l.DrainPoll, DefaultDrainPoll) {
 			return
@@ -329,7 +367,7 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 	for {
 		jobID, req, ok, err := l.Jobs.TakeAction(takingCtx, l.holder())
 		if err != nil {
-			l.logger().Error("take an action; trying again", "err", err)
+			l.logFailure(err, "take an action; trying again")
 			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return
 			}
@@ -347,8 +385,14 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 }
 
 // act carries out the action of job jobID within its time limit and answers it, the answer not cancelled with ctx but
-// given ShutdownReportLimit once ctx ended; a refused answer is logged.
+// given ShutdownReportLimit once ctx ended; a refused answer is logged. An action taken as the engine refused Local's
+// key is not carried out, since the engine would not learn of it.
 func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
+	if errors.Is(context.Cause(ctx), ErrWrongKey) {
+		l.logger().Warn("an action came as the runner stopped; leaving it undone", "job", jobID, "action", req.Kind,
+			"work_item", req.Ref)
+		return
+	}
 	actCtx, cancel := ctx, context.CancelFunc(func() {})
 	if req.TimeLimit > 0 {
 		actCtx, cancel = context.WithTimeout(ctx, req.TimeLimit)
@@ -563,6 +607,8 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 			log.Error("the job's lease was refused; stopping the turn", "err", err)
 			stop()
 			return
+		case errors.Is(err, ErrWrongKey):
+			l.keyRefused(err)
 		case err != nil:
 			log.Warn("extend the job's lease; trying again", "err", err)
 		case !ok:
