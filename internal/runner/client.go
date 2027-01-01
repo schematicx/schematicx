@@ -34,6 +34,10 @@ const DefaultHeldTimeout = 15 * time.Second
 // gets the same answer; a take that answers 410 is sent again under a new number instead.
 var ErrCallRefused = errors.New("the engine refused the call")
 
+// ErrWrongKey is the error of a call the engine refused for its key, with a 401 answer of WrongKeyText, which no try
+// again mends; it is an ErrCallRefused as well. Any other 401, as a proxy's own, is only an ErrCallRefused.
+var ErrWrongKey = errors.New("the engine refused the runner key")
+
 const maxRetryWait = 5 * time.Second
 
 // maxAnswer bounds the answer Client reads; an action's request may carry a design file.
@@ -43,8 +47,9 @@ const maxAnswer = 64 << 20
 // A call that fails on the way, by a dropped connection, a timeout or a 5xx answer, is sent again with growing waits
 // until it is answered or its ctx ends, so a report is sent with the same number until the engine confirms it. A 409
 // answer is an error errors.Is reports as factory.ErrJobRefused; any other refusal is an error at once that it reports
-// as ErrCallRefused. A take carries its client's session and a number it keeps while it is sent again, so the
-// engine answers it with the job or action it gave it even when that answer was lost, and gives a stale copy nothing.
+// as ErrCallRefused, and the engine's refusal of Key also as ErrWrongKey. A take carries its client's session and a
+// number it keeps while it is sent again, so the engine answers it with the job or action it gave it even when that
+// answer was lost, and gives a stale copy nothing.
 type Client struct {
 	// BaseURL is the engine's server, as http://host:port, without the protocol's path.
 	BaseURL string
@@ -243,6 +248,10 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 			}
 			return status, nil
 		}
+		// Kept as well when ctx ended meanwhile: a runner told to stop learns from it that its key is refused.
+		if err == nil && status == http.StatusUnauthorized && refusalText(data) == WrongKeyText {
+			return status, fmt.Errorf("%w: %w: %s answered %d: %s", ErrCallRefused, ErrWrongKey, path, status, WrongKeyText)
+		}
 		if ctx.Err() != nil {
 			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
 		}
@@ -310,10 +319,20 @@ func (c *Client) callTimeout() time.Duration {
 	return c.CallTimeout
 }
 
-// try sends one try of a call, within timeout, and answers its status and body; its error is a failure on the way.
+// refusalReadLimit is how long the body of a 401 may still take to arrive once the call's context ended.
+const refusalReadLimit = time.Second
+
+// try sends one try of a call, within timeout, and answers its status and body; its error is a failure on the way. Once
+// a 401 arrived, its body is read for refusalReadLimit after ctx ended, since only the body tells a refused key.
 func (c *Client) try(ctx context.Context, path string, payload []byte, timeout time.Duration) (int, []byte, error) {
-	tryCtx, cancel := context.WithTimeout(ctx, timeout)
+	// AfterFunc below cancels in its own goroutine, so a request could still go out after ctx ended.
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
+	tryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
+	stopCancel := context.AfterFunc(ctx, cancel)
+	defer stopCancel()
 	req, err := http.NewRequestWithContext(tryCtx, http.MethodPost, c.BaseURL+ProtocolPath+path,
 		bytes.NewReader(payload))
 	if err != nil {
@@ -331,6 +350,10 @@ func (c *Client) try(ctx context.Context, path string, payload []byte, timeout t
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized && stopCancel() {
+		stopLateCancel := context.AfterFunc(ctx, func() { time.AfterFunc(refusalReadLimit, cancel) })
+		defer stopLateCancel()
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
 		return 0, nil, err

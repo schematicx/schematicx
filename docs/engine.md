@@ -169,9 +169,23 @@ converts to its own format; GitHub shows it as it is.
 Sub-tasks count only in the ticket's own repo, where a number names exactly one; a sub-task in another repo is refused
 by every tool and named by `finish` while it is open (#680 brings them back, with full keys).
 
-Two limits stay for now, until the first tracker that has them (#679): the engine expects a ticket's key to end in a
-number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
-skipped or merged sub-task still counts as pending at `finish`.
+The agent picks a sub-task by its number: the one after `#` of a GitHub key (`owner/repo#13`) or after `-` of a Jira
+key (`ABC-13`). A work item whose ticket key has neither form gets a refusal from every sub-issue tool saying its
+tracker's keys don't name sub-tasks by number.
+
+A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
+instead. A Jira workflow may offer done only from In Progress, so a merged Jira sub-task takes a status named Done, else
+any done-category one not named Won't Do, Cancelled or Canceled. Without such a move it is set in progress and then done
+in the same order, and only then does it take one named so. When there is still no move to done, it stays there, and the
+agent is told that it is still open in the tracker. `skip_subissue` comments the reason, then sets the sub-task done as
+not planned; Jira takes a done-category status named Won't Do, else Cancelled or Canceled, else any done one, by way of
+In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) or the workflow offers no move to done
+(`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
+still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits for it, in this run and
+the work item's later ones. Any other failure to close refuses the skip and records nothing, so it can be tried again.
+When the merged work item ends, a sub-task a run recorded skipped that is still open is set done as not planned, the
+other open ones as completed, both by way of In Progress too. When the store cannot be read for what was skipped, that
+is logged and all of them are set done as completed.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
@@ -239,8 +253,9 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
   rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
   every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
   ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
-  the one to a status named In Progress or Done, or else the first; when Jira refuses one with a 400, the next fitting
-  one. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
+  the one to a status named In Progress or Done, or else the first, which for Done is the first to a status not named
+  Won't Do, Cancelled or Canceled if there is any; when Jira refuses one with a 400, the next fitting one in the same
+  order. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
   only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
   is.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
@@ -263,10 +278,27 @@ for a pending In progress; a failing comment holds back no move. A comment whose
 ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
 deleted during that look, it is looked for again at a later try instead of being sent.
 
-Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
+A Jira ticket's parts are Jira sub-tasks: `create_subissue` creates an issue of the project's sub-task type with the
+ticket as its parent, so in the ticket's project, without labels, and a Blocks link from each `blocked_by` sub-task. Its
+text ends with a marker of the attempt, by which a sub-task whose answer was lost is found among the ticket's
+sub-tasks created by the gateway's account, also when another one has its title by now, so that filing the task again
+adds the links still missing. While Jira does not show it, filing again creates none, since it may still appear: it is
+answered as maybe created until Jira shows it, or until a person adds a sub-task with the title, which is then answered
+as it is. The sub-tasks are read from the ticket itself and not through Jira's search, which can miss a new
+issue for a while and also finds the stories of an epic: those are no parts, and are neither built nor closed. Jira puts a
+sub-task in its parent's project, whose keys number its issues uniquely, so the tools take a sub-task's number as they
+do on GitHub and name it by its whole key (`ABC-13`); a sub-task in another project, such as a moved one, is refused
+by its key. The
+`subissue` entries of a Jira sub-task carry its `key` and `url`. Two tickets cannot get sub-tasks, and
+`create_subissue` answers why, creating nothing and letting the run finish without sub-issues: one of a project without a sub-task issue type, and one that is itself
+a sub-task. The gateway's account creates the sub-tasks, so a label it puts on one starts no work, as with any ticket
+([Jira](#jira)); one a trusted account adds does.
+
+Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`),
 which the summary prompt names too, telling the agent not to name it again;
-nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
+nothing the engine writes on GitHub holds the title or text of the ticket or of a sub-task, whose merge commit names its
+key. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
 and stop, so that a retry pushes the new name. An agent that cannot change the repo, such as Codex in its read-only
 sandbox, is told to stop with the command for a person to run in the clone. Jira's webhooks and Jira Data Center are not supported.

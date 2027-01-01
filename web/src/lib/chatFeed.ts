@@ -92,7 +92,7 @@ export function chatEventsOf(run: RunWire, number: number): ChatEvent[] {
         push("event", { kind: entry.event, ...(entry.pr !== undefined && { pr: entry.pr }), ...(entry.station !== undefined && { station: entry.station }), ...(entry.unreported === true && { unreported: true }) }, at(entry.at));
         return;
       case "subissue":
-        push("subissue", { number: entry.number, state: entry.action, title: entry.title }, at(entry.at));
+        push("subissue", { number: entry.number, state: entry.action, title: entry.title, ...(entry.key !== undefined && { key: entry.key }) }, at(entry.at));
         return;
       case "comment":
         push("tool", { verb: `Commented on PR #${entry.pr}`, target: "" }, at(entry.at));

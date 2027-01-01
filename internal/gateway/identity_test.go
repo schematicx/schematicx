@@ -573,7 +573,11 @@ func TestGateway_StartedAgainRefusesAnIdentitysTokenOfAnotherLoginThanTheEngineH
 		t.Fatalf("IdentityLogin = %q, want altair-bot", login)
 	}
 	stopFirst()
-	pull(t, newWith("second"), takerAt(served, served.URL))
+	// A call the first gateway dropped can still take a job until its handler ends, which Close waits for.
+	served.Close()
+	servedAgain := httptest.NewServer(served.Config.Handler)
+	t.Cleanup(servedAgain.Close)
+	pull(t, newWith("second"), takerAt(servedAgain, servedAgain.URL))
 
 	// When the engine comments as altair
 	err := engine.As("altair").CreateComment(t.Context(), "acme/widgets", 5, "hi")

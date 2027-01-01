@@ -11,6 +11,10 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
+// ErrNoSubTasks is wrapped by the error of CreateSubTask for a parent that can never get sub-tasks, though others of its
+// tracker can; the error says why.
+var ErrNoSubTasks = errors.New("the ticket cannot get sub-tasks")
+
 // ErrNoFittingMove is wrapped by the error of SetState when the tracker's workflow offers the ticket no move to the
 // state that it can make by itself, such as one that asks for a field.
 var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
@@ -43,7 +47,7 @@ type Tracker interface {
 	// NewSubTask's After; "" when the tracker has none.
 	Newest(ctx context.Context, parentKey string) (string, error)
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
-	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
+	// sub-tasks answers an error wrapping ErrUnsupported, and one that cannot for this parent ErrNoSubTasks. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
 	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist; one
 	// it shows closed answers it, not made a sub-task, with an error wrapping ErrTicketClosed.
@@ -117,7 +121,8 @@ type NewSubTask struct {
 	// After is what Newest answered before the first call with Attempt, so the look for the ticket ends there; "" lets it
 	// go on through every ticket.
 	After string
-	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first.
+	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first. A
+	// tracker that cannot rule out that it still appears creates none, and answers an error wrapping ErrMayExist.
 	MayExist bool
 }
 
@@ -147,6 +152,9 @@ type StateChange struct {
 	Trigger string
 	// Reason is why a ticket set to Done is done.
 	Reason DoneReason
+	// NoCancelledStatus leaves out a status with the tracker's usual name for dropped work, such as Jira's Won't Do; a
+	// tracker that names its statuses freely and offers only such ones answers an error wrapping ErrNoFittingMove.
+	NoCancelledStatus bool
 }
 
 // EndStation is the station a work item moves to when its way through its factory ends.

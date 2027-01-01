@@ -76,7 +76,7 @@ func (a *RunnerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok || a.key == "" || subtle.ConstantTimeCompare([]byte(given), []byte(a.key)) != 1 {
 		a.logger.Warn("refused a runner call without the right key", "method", r.Method, "path", r.URL.Path,
 			"remote", r.RemoteAddr)
-		writeRunnerError(w, http.StatusUnauthorized, "the runner key is missing or wrong")
+		writeRunnerError(w, http.StatusUnauthorized, runner.WrongKeyText)
 		return
 	}
 	w.Header().Set(runner.ProtocolHeader, strconv.Itoa(runner.ProtocolVersion))

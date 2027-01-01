@@ -674,6 +674,8 @@ describe("sub-issue lines", () => {
     [{ number: 4, state: "skipped", reason: "not needed" }, "Skipped #4: not needed"],
     [{ number: 4, state: "planned", title: 9 }, "Planned #4"],
     [{ number: 4, state: "failed", reason: 9 }, "#4 failed"],
+    [{ number: 13, key: "ABC-13", state: "merged", title: "Add x" }, "Merged ABC-13 · Add x"],
+    [{ number: 13, key: "ABC-13", state: "skipped" }, "Skipped ABC-13"],
   ])("Given the sub-issue row %j When building Then the line reads %s", (payload, expected) => {
     // Given
     seq = 0;

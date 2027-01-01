@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/jira"
 )
@@ -32,6 +33,14 @@ type jiraCommentWire struct {
 	Body json.RawMessage `json:"body,omitempty"`
 	ID   string          `json:"id,omitempty"`
 }
+
+// jiraBlockerWire is the body of marking an issue blocked: the key of the issue blocking it.
+type jiraBlockerWire struct {
+	Blocker string `json:"blocker"`
+}
+
+// maxJiraSummary is the most characters Jira takes in an issue's summary.
+const maxJiraSummary = 255
 
 // maxJiraComment bounds a comment's document; Jira itself takes at most 32,767 characters of text.
 const maxJiraComment = 256 << 10
@@ -171,6 +180,68 @@ func (s *Server) jiraComment(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := client.AddComment(r.Context(), key, body.Body)
 	s.answerJira(w, r, "jira comment", jiraCommentWire{ID: id}, err)
+}
+
+func (s *Server) jiraIssueTypes(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira issue types")
+	if !ok {
+		return
+	}
+	project := r.PathValue("project")
+	if !jira.IsProjectKey(project) {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the project is not a Jira project's key such as ABC"})
+		return
+	}
+	types, err := client.IssueTypes(r.Context(), project)
+	s.answerJira(w, r, "jira issue types", types, err)
+}
+
+func (s *Server) jiraCreateIssue(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira create issue")
+	var body jira.NewIssue
+	if !ok || !s.decode(w, r, "jira create issue", &body) {
+		return
+	}
+	var doc struct {
+		Type string `json:"type"`
+	}
+	switch {
+	case !jira.IsProjectKey(body.Project) || (body.Parent != "" && !jira.IsKey(body.Parent)):
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the project or parent is not a Jira key such as ABC or ABC-12"})
+		return
+	case body.IssueType == "" || strings.Trim(body.IssueType, "0123456789") != "":
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the issue type is not a Jira issue type's id such as 10003"})
+		return
+	case strings.TrimSpace(body.Summary) == "" || utf8.RuneCountInString(body.Summary) > maxJiraSummary:
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the summary is not 1 to 255 characters"})
+		return
+	case len(body.Description) > 0 &&
+		(len(body.Description) > maxJiraComment || json.Unmarshal(body.Description, &doc) != nil || doc.Type != "doc"):
+		s.writeError(w, errorWire{
+			Kind: kindBadRequest, Message: "the description is not a Jira document of at most 256 KiB",
+		})
+		return
+	}
+	created, err := client.CreateJiraIssue(r.Context(), body)
+	s.answerJira(w, r, "jira create issue", created, err)
+}
+
+func (s *Server) jiraAddBlocker(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira add blocker")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	var body jiraBlockerWire
+	if !isKey || !s.decode(w, r, "jira add blocker", &body) {
+		return
+	}
+	if !jira.IsKey(body.Blocker) {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the blocker is not a Jira issue's key such as ABC-12"})
+		return
+	}
+	err := client.AddBlockLink(r.Context(), body.Blocker, key)
+	s.answerJira(w, r, "jira add blocker", doneWire{}, err)
 }
 
 func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
@@ -332,4 +403,32 @@ func (j JiraClient) Myself(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("read the Jira account of the gateway's access: %w", err)
 	}
 	return wire.AccountID, nil
+}
+
+// IssueTypes returns the kinds of issue that can be created in project (ABC).
+func (j JiraClient) IssueTypes(ctx context.Context, project string) ([]jira.IssueType, error) {
+	var types []jira.IssueType
+	if err := j.get(ctx, "/projects/"+url.PathEscape(project)+"/issuetypes", nil, &types); err != nil {
+		return nil, fmt.Errorf("read the issue types of Jira project %s through the gateway: %w", project, err)
+	}
+	return types, nil
+}
+
+// CreateJiraIssue creates the issue in describes and answers its id and key; a lost answer is an
+// *OutcomeUnknownError, and the issue may have been created.
+func (j JiraClient) CreateJiraIssue(ctx context.Context, in jira.NewIssue) (jira.Issue, error) {
+	query := url.Values{jiraSiteParam: {j.site}}
+	var created jira.Issue
+	if err := j.client.send(ctx, http.MethodPost, jiraPrefix+"/issues?"+query.Encode(), in, &created); err != nil {
+		return jira.Issue{}, fmt.Errorf("create a Jira issue in %s through the gateway: %w", in.Project, err)
+	}
+	return created, nil
+}
+
+// AddBlockLink links the issue with key blocker (ABC-12) to the one with key blocked as blocking it.
+func (j JiraClient) AddBlockLink(ctx context.Context, blocker, blocked string) error {
+	if err := j.post(ctx, "/issues/"+url.PathEscape(blocked)+"/blockers", jiraBlockerWire{Blocker: blocker}); err != nil {
+		return fmt.Errorf("mark Jira issue %s blocked by %s through the gateway: %w", blocked, blocker, err)
+	}
+	return nil
 }

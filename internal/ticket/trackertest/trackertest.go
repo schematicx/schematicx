@@ -274,7 +274,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 		// When creating two sub-tasks of it, the second blocked by the first
 		first, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
-			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none.\n"})
+			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none."})
 		if h.lacks(t, CreateSubTask, err) {
 			subs, err := h.Tracker.SubTasks(t.Context(), parent.Key)
 			if !h.lacks(t, SubTasks, err) && (err != nil || len(subs) != 0) {
@@ -297,7 +297,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			t.Fatal(err)
 		}
 		want := []factory.Ticket{
-			{Key: first.Key, Title: "Add the label", Text: "## Why\n\nIt has none.\n", State: factory.ToDo},
+			{Key: first.Key, Title: "Add the label", Text: "## Why\n\nIt has none.", State: factory.ToDo},
 			{Key: second.Key, Title: "Test the label", Text: "Test it.", State: factory.ToDo},
 		}
 		subTaskFields := cmpopts.IgnoreFields(factory.Ticket{}, "Tracker", "TrackerID", "URL", "Author", "CreatedAt", "Labels")

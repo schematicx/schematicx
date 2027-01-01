@@ -139,10 +139,7 @@ export type RunEntryWire =
   /** What a held work item waited for happened, and when the engine saw it; `pr` is the PR's number for a PR event, `station` the station a skipped event passed over, `head` the head a branch_updated event updated from, `server` the MCP server a sign_in_needed or signed_in event names, `unreported` set when a settled wait ran out of time. */
   | { kind: "event"; event: "merged" | "approved" | "replied" | "changes_requested" | "threads_open" | "conflict" | "settled" | "closed" | "issue_updated" | "session_not_resumed" | "no_sub_tasks" | "skipped" | "branch_updated" | "sign_in_needed" | "signed_in"; pr?: number; station?: string; head?: string; server?: string; unreported?: boolean; at: string }
   /** What happened to sub-issue `number` of the work item's issue, and when. */
-  /**
-   * `key` and `url` name a Jira or Linear sub-task (`LS-413`); absent for a GitHub sub-issue. Design only: the engine
-   * doesn't send them yet.
-   */
+  /** `key` and `url` name a Jira or Linear sub-task (`LS-413`); absent for a GitHub sub-issue. */
   | { kind: "subissue"; action: SubissueActionWire; number: number; title: string; at: string; key?: string; url?: string }
   /** The full text the agent posted as a comment on the work item's PR `pr`, and when. */
   | { kind: "comment"; pr: number; text: string; at: string };

@@ -7,11 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -624,6 +625,36 @@ func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
 	}
 }
 
+func TestHTTP_ClosingAClientLeavesAnotherClientsConnectionOpen(t *testing.T) {
+	// Given two clients connected to one server
+	var opened atomic.Int64
+	ts := httptest.NewUnstartedServer(&httpServer{})
+	ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	ts.Start()
+	t.Cleanup(ts.Close)
+	t.Setenv(testTokenEnv, testToken)
+	server := mcpclient.Server{Name: "remote", Tools: []string{"echo"}, URL: ts.URL + "/mcp", TokenEnv: testTokenEnv}
+	closing, staying := connect(t, discard(), server), connect(t, discard(), server)
+	before := opened.Load()
+
+	// When one is closed and the other lists its tools
+	if err := closing.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staying.Tools(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the other goes on over the connection it had
+	if after := opened.Load(); after != before {
+		t.Errorf("the server got %d new connections after the close, want none", after-before)
+	}
+}
+
 func TestHTTP_StartsAnotherSessionWhenTheRenewedOnesInitializedNotificationWasRefused(t *testing.T) {
 	// Given a server reached by URL that no longer knows the first session and refuses the second's initialized
 	// notification, and a call that failed for it
@@ -973,40 +1004,5 @@ func TestHTTP_HidesTheRestOfATokenThatTheCutOfALongToolErrorFallsInside(t *testi
 	}
 	if want := mcpclient.Hidden + strings.Repeat("z", padding); serverErr.Detail != want {
 		t.Errorf("detail starts with %q, want %q", serverErr.Detail[:20], want[:20])
-	}
-}
-
-func TestHTTP_ClosingAnotherClientKeepsThisClientsConnectionOpen(t *testing.T) {
-	// Given two clients connected to servers reached by URL, each having sent a request
-	first := connect(t, discard(), startHTTPServer(t, &httpServer{}, "echo"))
-	second := connect(t, discard(), startHTTPServer(t, &httpServer{}, "echo"))
-	if _, err := second.Tools(t.Context()); err != nil {
-		t.Fatalf("tools: %v", err)
-	}
-
-	// When the first client closes and the second calls a tool
-	if err := first.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	var mu sync.Mutex
-	newConns := 0
-	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
-		GotConn: func(info httptrace.GotConnInfo) {
-			mu.Lock()
-			defer mu.Unlock()
-			if !info.Reused {
-				newConns++
-			}
-		},
-	})
-	if _, err := second.Call(ctx, "remote", "echo", json.RawMessage(`{"text":"hello"}`)); err != nil {
-		t.Fatalf("call: %v", err)
-	}
-
-	// Then the call went over the second client's open connection, which the first one's close left alone
-	mu.Lock()
-	defer mu.Unlock()
-	if newConns != 0 {
-		t.Errorf("new connections = %d, want 0", newConns)
 	}
 }
