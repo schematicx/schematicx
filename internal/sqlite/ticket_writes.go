@@ -8,9 +8,11 @@ import (
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// AddTicketStateWrite keeps a pending write of state to the ticket of the work item letter-number, made at at, unless
-// one for that state is kept already, and returns the kept write, whatever its status.
-func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State, at time.Time,
+// AddTicketStateWrite keeps a pending write of state, for the ticket's status at station, to the ticket of the work item
+// letter-number, made at at, and returns the kept write, whatever its status. A done write is kept once per work item;
+// another is not kept when the work item's latest state write is of the same state and station.
+func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State,
+	station string, at time.Time,
 ) (factory.TicketWrite, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -18,11 +20,14 @@ func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number i
 	}
 	q := New(tx)
 	err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
-		State: string(state), CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number),
+		State: string(state), Station: station, CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter,
+		Number: int64(number),
 	})
 	var row TicketStateWriteRow
 	if err == nil {
-		row, err = q.TicketStateWrite(ctx, TicketStateWriteParams{Letter: letter, Number: int64(number), State: string(state)})
+		row, err = q.TicketStateWrite(ctx, TicketStateWriteParams{
+			Letter: letter, Number: int64(number), State: string(state), Station: station,
+		})
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -169,7 +174,7 @@ func ticketWrite(row PendingTicketWritesRow) (factory.TicketWrite, error) {
 	}
 	return factory.TicketWrite{
 		ID: row.ID, Letter: row.Letter, Number: int(row.Number), Tracker: row.Tracker, Ticket: row.TicketKey,
-		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Text: row.Text, CreatedAt: created,
+		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Station: row.Station, Text: row.Text, CreatedAt: created,
 		Status: factory.TicketWriteStatus(row.Status), Attempts: int(row.Attempts), LastError: row.LastError,
 		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID, Link: row.Link,
 		NextTry: nextTry,

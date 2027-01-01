@@ -77,8 +77,10 @@ Besides its reads, the gateway offers the engine fixed actions on an issue, whic
 - `POST /gateway/v1/jira/issues/{key}/blockers` with `{"blocker":"ABC-13"}` adds a Blocks link from the blocker to
   the issue.
 
-The engine moves a ticket to a status of category In Progress when its work starts and Done once its pull request is
-merged, never back, and only by a move that asks for no field, and comments each PR's link on it once. The access's
+The engine moves a ticket to the status its project's `statuses` names for each station its work item arrives at, and
+for `end` only once its pull request is merged, only by a move that asks for no field and never out of Jira's done
+category; a missing move is logged once. Without `statuses` it moves no ticket. It comments each PR's link on a ticket
+once either way. The access's
 account needs Jira's Browse projects, Transition issues and Add comments permissions in the project, and Create issues
 and Link issues for the sub-tasks Plan creates ([engine.md](engine.md#jira)).
 

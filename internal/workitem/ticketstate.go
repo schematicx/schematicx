@@ -17,10 +17,11 @@ type StateSetter interface {
 
 // TicketWrites keeps writes to tickets until their tracker takes them; *sqlite.Store is one.
 type TicketWrites interface {
-	// AddTicketStateWrite keeps a pending write of state to the ticket of the work item letter-number, unless one for
-	// that state is kept already, and returns the kept write, whatever its status.
-	AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State, at time.Time) (
-		factory.TicketWrite, error)
+	// AddTicketStateWrite keeps a pending write of state, for the ticket's status at station, to the ticket of the work
+	// item letter-number, and returns the kept write, whatever its status. A done write is kept once per work item, and
+	// another not when the work item's latest state write is of the same state and station.
+	AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State, station string,
+		at time.Time) (factory.TicketWrite, error)
 	// PendingTicketWrites returns the pending writes to tickets of tracker, oldest first.
 	PendingTicketWrites(ctx context.Context, tracker string) ([]factory.TicketWrite, error)
 	// SetTicketWriteOutcome counts one more try of the write with id and keeps status and lastError as its outcome, and
@@ -38,8 +39,8 @@ type TicketWrites interface {
 }
 
 // SetTicketState sets w's ticket to change. A Jira ticket's write is only kept in writes, for RetryTicketWrites to send,
-// so the caller never waits for Jira: one that could not be kept is logged and not sent, and a later write of the same
-// state does nothing. Any other ticket is set through tickets as the Kotlin LabelMirror.move did: a failure is logged
+// so the caller never waits for Jira: one that could not be kept is logged and not sent, and a write of the same state
+// and station as the latest one does nothing. Any other ticket is set through tickets as the Kotlin LabelMirror.move did: a failure is logged
 // and dropped, since the next move sets the state again. An error wrapping ticket.ErrUnsupported is a state the tracker
 // cannot show and is not logged. A nil tickets, or a work item with no ticket, does nothing; at is when the write is
 // made.
@@ -53,7 +54,7 @@ func SetTicketState(ctx context.Context, tickets StateSetter, writes TicketWrite
 		setOnce(ctx, tickets, log, w, change)
 		return
 	}
-	if _, err := writes.AddTicketStateWrite(ctx, w.Letter, w.Number, change.State, at); err != nil {
+	if _, err := writes.AddTicketStateWrite(ctx, w.Letter, w.Number, change.State, change.To, at); err != nil {
 		log.Error("keep a write to a work item's ticket; it is not sent", "state", change.State, "work_item", w.Ref(),
 			"ticket", w.Ticket.Key, "err", err)
 	}
@@ -91,9 +92,9 @@ func RetryTicketWrites(ctx context.Context, tickets StateSetter, comments Ticket
 		if w.Kind != factory.TicketStateWrite || failed[w.Ticket] {
 			continue
 		}
-		change := ticket.StateChange{State: w.State}
+		change := ticket.StateChange{State: w.State, To: w.Station}
 		if w.State == factory.Done {
-			change.Reason = ticket.Completed
+			change.To, change.Reason = ticket.EndStation, ticket.Completed
 		}
 		if w.NextTry.After(now()) || !tryWrite(ctx, tickets, writes, log, w, change, now) {
 			failed[w.Ticket] = true
@@ -123,14 +124,18 @@ func nextTry(attempts int, now time.Time) time.Time {
 func tryWrite(ctx context.Context, tickets StateSetter, writes TicketWrites, log *slog.Logger, w factory.TicketWrite,
 	change ticket.StateChange, now func() time.Time,
 ) bool {
-	log = log.With("state", w.State, "work_item", factory.Ref(w.Letter, w.Number), "ticket", w.Ticket)
+	log = log.With("state", w.State, "station", w.Station, "work_item", factory.Ref(w.Letter, w.Number),
+		"ticket", w.Ticket)
 	err := tickets.SetState(ctx, w.Ticket, change)
 	status, lastError := factory.WriteDone, ""
 	switch {
 	case err == nil:
 	case errors.Is(err, ticket.ErrNoFittingMove):
 		status, lastError = factory.WriteGivenUp, err.Error()
-		log.Warn("leave a work item's ticket where it is: its workflow offers no fitting move", "err", err)
+		if noMove := (*ticket.NoFittingMoveError)(nil); errors.As(err, &noMove) {
+			log = log.With("wanted", noMove.Wanted, "offered", noMove.Offered)
+		}
+		log.Warn("leave a work item's ticket where it is: its workflow offers no move to the status wanted", "err", err)
 	case errors.Is(err, ticket.ErrUnsupported):
 		status, lastError = factory.WriteGivenUp, err.Error()
 	default:

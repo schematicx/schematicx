@@ -30,13 +30,16 @@ func jiraPoller(api *jiratest.API, s *sqlite.Store, logs *bytes.Buffer) *workite
 		Stations: []factory.Station{{Name: "build", StartsOn: factory.StartsOn{Label: "ready"}}, {Name: "review"}},
 	}}}
 	return &workitem.Poller{
-		Tracker: jira.NewTracker(api, "https://example.atlassian.net"), Trust: jira.NewTrust([]string{"alice"}),
+		Tracker: jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses), Trust: jira.NewTrust([]string{"alice"}),
 		Store: s, Definition: definition.Fixed(def), Repos: []string{"ABC"},
 		RepoOf: map[string]string{"ABC": "acme/widgets"}, WritesOf: jira.TrackerName,
-		Comments: jira.NewTracker(api, "https://example.atlassian.net"),
+		Comments: jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses),
 		Logger:   slog.New(slog.NewTextHandler(logs, nil)), Now: func() time.Time { return pollTime },
 	}
 }
+
+// abcStatuses is project ABC's statuses: In Progress at build, In Review at review and Done at end.
+var abcStatuses = map[string]map[string]string{"ABC": {"build": "In Progress", "review": "In Review", "end": "Done"}}
 
 func pendingJiraWrites(t *testing.T, s *sqlite.Store) []string {
 	t.Helper()
@@ -181,14 +184,14 @@ func TestRetryTicketWrites_KeepsATicketsLaterWriteWhileAnEarlierOneFails(t *test
 		t.Fatal(err)
 	}
 	for _, state := range []factory.State{factory.InProgress, factory.Done} {
-		if _, err := s.AddTicketStateWrite(t.Context(), "G", number, state, pollTime); err != nil {
+		if _, err := s.AddTicketStateWrite(t.Context(), "G", number, state, "build", pollTime); err != nil {
 			t.Fatal(err)
 		}
 	}
 	api := &jiratest.API{}
 	api.Put("ABC-7", "alice")
 	api.AnswerNext(jiratest.Answer{Err: unavailable})
-	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
 	log := slog.New(slog.DiscardHandler)
 
 	// When retrying the pending Jira writes
@@ -209,12 +212,12 @@ func TestSetTicketState_LeavesDoneToTheRetryWhileInProgressIsPending(t *testing.
 	// Given G-1 from ABC-7 with a pending in progress write, in a Jira offering done only from in progress
 	s := sqlitetest.Open(t)
 	w := jiraWorkItem(t, s)
-	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, "build", pollTime); err != nil {
 		t.Fatal(err)
 	}
 	api := &jiratest.Stepwise{API: &jiratest.API{}}
 	api.Put("ABC-7", "alice")
-	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
 	log := slog.New(slog.DiscardHandler)
 
 	// When setting G-1's ticket done, and then retrying the pending writes
@@ -243,7 +246,7 @@ func TestRetryTicketWrites_SetsATicketDoneWhileItsCommentKeepsFailing(t *testing
 	if _, err := s.AddTicketCommentWrite(t.Context(), "G", w.Number, prLink, prComment, pollTime); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.Done, pollTime); err != nil {
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.Done, "", pollTime); err != nil {
 		t.Fatal(err)
 	}
 	api := &jiratest.API{}
@@ -268,7 +271,7 @@ func TestRetryTicketWrites_TriesAWriteJiraKeepsRefusingEachRoundAtFirstAndThenHo
 	// Given G-1 from ABC-7 with a pending in progress write, which Jira refuses with a 403 for 30 tries
 	s := sqlitetest.Open(t)
 	w := jiraWorkItem(t, s)
-	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, "build", pollTime); err != nil {
 		t.Fatal(err)
 	}
 	forbidden := &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issue/ABC-7/transitions", Code: 403}
@@ -277,7 +280,7 @@ func TestRetryTicketWrites_TriesAWriteJiraKeepsRefusingEachRoundAtFirstAndThenHo
 	for range 30 {
 		api.AnswerNext(jiratest.Answer{Err: forbidden})
 	}
-	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
 	// retryFor retries each minute from minute from until minute to and answers how many tries reached Jira.
 	retryFor := func(from, to int) int {
 		t.Helper()
@@ -324,13 +327,13 @@ func TestRun_AdmitsATicketWhileTheRetryOfAnothersWriteHangs(t *testing.T) {
 	// labelled factory:g and ready by alice
 	s := sqlitetest.Open(t)
 	w := jiraWorkItem(t, s)
-	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, pollTime); err != nil {
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, "build", pollTime); err != nil {
 		t.Fatal(err)
 	}
 	api := &stuckJira{API: &jiratest.API{}, stuck: make(chan struct{})}
 	api.Put("ABC-7", "alice")
 	p := jiraPoller(api.API, s, &bytes.Buffer{})
-	p.Tracker = jira.NewTracker(api, "https://example.atlassian.net")
+	p.Tracker = jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
 	p.Interval = 10 * time.Millisecond
 	created := make(chan string, 1)
 	p.Created = func(workItem string) { created <- workItem }
@@ -358,7 +361,7 @@ func TestRun_AdmitsATicketWhileTheRetryOfAnothersWriteHangs(t *testing.T) {
 // fullStore is a store that can keep no state write.
 type fullStore struct{ *sqlite.Store }
 
-func (fullStore) AddTicketStateWrite(context.Context, string, int, factory.State, time.Time) (factory.TicketWrite, error) {
+func (fullStore) AddTicketStateWrite(context.Context, string, int, factory.State, string, time.Time) (factory.TicketWrite, error) {
 	return factory.TicketWrite{}, errors.New("disk full")
 }
 
@@ -371,7 +374,7 @@ func TestSetTicketState_SendsNoMoveOfAJiraTicketThatCouldNotBeKept(t *testing.T)
 	var logs bytes.Buffer
 
 	// When setting its ticket done
-	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net"), fullStore{s},
+	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses), fullStore{s},
 		slog.New(slog.NewTextHandler(&logs, nil)), w, ticket.StateChange{State: factory.Done}, pollTime)
 
 	// Then Jira got no move, and the failure is logged
@@ -391,8 +394,8 @@ func TestSetTicketState_KeepsAJiraTicketsMoveWithoutCallingJira(t *testing.T) {
 	api.Put("ABC-7", "alice")
 
 	// When setting its ticket in progress
-	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net"), s,
-		slog.New(slog.DiscardHandler), w, ticket.StateChange{State: factory.InProgress}, pollTime)
+	workitem.SetTicketState(t.Context(), jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses), s,
+		slog.New(slog.DiscardHandler), w, ticket.StateChange{State: factory.InProgress, To: "build"}, pollTime)
 
 	// Then Jira got no move, and the move is pending
 	if got := api.Posted(); len(got) != 0 {
@@ -427,7 +430,7 @@ func TestRetryTicketWrites_WaitsFromWhenASlowTryFailedNotFromWhenItBegan(t *test
 		keep func(*sqlite.Store, factory.WorkItem) (factory.TicketWrite, error)
 	}{
 		{"a move", func(s *sqlite.Store, w factory.WorkItem) (factory.TicketWrite, error) {
-			return s.AddTicketStateWrite(t.Context(), w.Letter, w.Number, factory.InProgress, pollTime)
+			return s.AddTicketStateWrite(t.Context(), w.Letter, w.Number, factory.InProgress, "build", pollTime)
 		}},
 		{"a comment", func(s *sqlite.Store, w factory.WorkItem) (factory.TicketWrite, error) {
 			return s.AddTicketCommentWrite(t.Context(), w.Letter, w.Number, prLink, prComment, pollTime)
@@ -468,5 +471,83 @@ func TestRetryTicketWrites_WaitsFromWhenASlowTryFailedNotFromWhenItBegan(t *test
 				t.Errorf("tries = %d after a minute and %d after two, want 1 and 2", early, api.tries)
 			}
 		})
+	}
+}
+
+func TestRetryTicketWrites_GivesUpAMoveTheWorkflowDoesNotOfferWithOneWarningAndGoesOn(t *testing.T) {
+	// Given G-1 from ABC-7 with a pending write for review, whose In Review its workflow does not offer, then for done
+	s := sqlitetest.Open(t)
+	w := jiraWorkItem(t, s)
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.InProgress, "review", pollTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", w.Number, factory.Done, "", pollTime); err != nil {
+		t.Fatal(err)
+	}
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When retrying the pending writes twice
+	for range 2 {
+		if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, log, jira.TrackerName,
+			clockAt(pollTime)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Then one warning names ABC-7, In Review and the statuses offered, ABC-7 went on to Done, and nothing is pending
+	warnings := strings.Count(logs.String(), "level=WARN")
+	if warnings != 1 {
+		t.Errorf("log %q has %d warnings, want 1", logs.String(), warnings)
+	}
+	for _, want := range []string{"ticket=ABC-7", `wanted="In Review"`, `offered="[In Progress Done]"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log %q does not hold %s", logs.String(), want)
+		}
+	}
+	if diff := cmp.Diff([]string{"ABC-7 31"}, api.Posted()); diff != "" {
+		t.Errorf("transition POSTs (-want +got):\n%s", diff)
+	}
+	if got := pendingJiraWrites(t, s); len(got) != 0 {
+		t.Errorf("pending writes = %v, want none", got)
+	}
+}
+
+func TestPollOnce_AdmitsNoFinishedTicketLeftOutsideDoneWithItsStartLabels(t *testing.T) {
+	// Given ABC-7, labelled factory:g and ready by alice, admitted as G-1, which then ended while ABC-7 went to Ready for
+	// QA, a status outside Jira's done category, keeping its labels
+	api := &jiratest.API{}
+	api.Put("ABC-7", "alice", "factory:g", "ready")
+	s := sqlitetest.Open(t)
+	p := jiraPoller(api, s, &bytes.Buffer{})
+	pollOnce(t, p)
+	entry, err := factory.NewEntry(factory.KindDone, factory.MessageData{Text: "Ended."}, pollTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.EndWorkItem(t.Context(), "G", 1, entry, factory.Finish{Summary: "Ended.", Next: factory.End},
+		pollTime, nil); err != nil {
+		t.Fatal(err)
+	}
+	api.SetWorkflow([]jira.Transition{
+		{ID: "51", To: jira.Status{Name: "Ready for QA", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}},
+	})
+	if err := api.Transition(t.Context(), "ABC-7", "51"); err != nil {
+		t.Fatal(err)
+	}
+
+	// When polling again
+	pollOnce(t, p)
+
+	// Then G-1 is still the only work item
+	items, err := s.ListWorkItems(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 {
+		t.Errorf("work items = %+v, want only G-1", items)
 	}
 }

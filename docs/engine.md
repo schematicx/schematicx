@@ -150,8 +150,8 @@ A tracker does these operations:
 - **Read**: read one ticket as the tracker has it now.
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
-  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to In
-  progress and Done, never back ([Jira](#jira)).
+  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to the
+  status its project's `statuses` names for the station its work item arrives at ([Jira](#jira)).
 - **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
   looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
@@ -227,7 +227,10 @@ jira:
   is named in the client when Jira refuses the access. `schematicx runner start` reads no settings and hides only
   `JIRA_AUTHORIZATION` from its agents, so keep a variable of another name out of the runner's environment.
 - `projects` (at least one) are the projects polled, each with its `key`, such as `ABC` (a capital letter, then
-  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once.
+  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once. Its
+  optional `statuses` maps station keys to the name of a status as Jira shows it, such as
+  `{ build: In Progress, review: In Review, end: Ready for QA }`; an empty name is refused. Without `statuses` no
+  ticket of the project is moved.
 - `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
 
 A ticket starts work the way a GitHub issue does, with two labels: `factory:<key>` names the factory, and the
@@ -247,24 +250,27 @@ rejects shows there too, while the other projects are still polled.
 
 The engine writes two things to a Jira ticket, through the gateway ([gateway.md](gateway.md#jira)):
 
-- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and once its PR
-  is merged, to one of category Done, with or without a merge station and also while the work item is still at a later
-  station, such as one that verifies the merge. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
+- **Its status.** Each time its work item arrives at a station, when it is admitted and also when it comes back, as
+  from review to build, the ticket moves to the status its project's `statuses` names for that station's key. A station
+  the map leaves out moves nothing, and a project without `statuses` moves no ticket, while the PR's link is still
+  commented. `end` counts only once the work item's PR is merged, with or without a merge station and also while the
+  work item is still at a later station, such as one that verifies the merge; a work item that reaches end without a
+  merged PR does not move its ticket there. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
   rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
-  every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
-  ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
-  the one to a status named In Progress or Done, or else the first, which for Done is the first to a status not named
-  Won't Do, Cancelled or Canceled if there is any; when Jira refuses one with a 400, the next fitting one in the same
-  order. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
-  only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
-  is.
+  every hour once it is closed without a merge, since it can be reopened. Each move takes the transition the ticket's
+  workflow offers from where it is to a status of that name (in any case) that asks for no field; when Jira refuses it
+  with a 400, the next such one. A ticket already in that status is left, and one in Jira's done category, as where a
+  person moved it, is never moved out of it. When the workflow offers no such move, only one that asks for a field, or
+  none that Jira takes, that is logged once as a warning naming the ticket, the status wanted and the statuses offered;
+  the write is given up, the ticket stays where it is and the work item goes on.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
   comment was never kept, as after a stop between the two, has it kept at the next poll round, to be sent like any other
   write. Every PR stored for a work item counts, also one another PR replaced. A PR the engine never stored, because
   GitHub's answer to its creation was lost, and that was merged before the next `open_pr` gets no comment and does not
   move the ticket.
 
-The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
+The move for the station a work item is admitted at is stored together with the work item, so a stop right after the
+admission does not lose it.
 
 The admission, `open_pr` or merge that makes a write only keeps it in the store and goes on, without waiting for Jira. A
 loop of its own, beside the polls, looks for pending writes every poll interval and sends those that are due one after
@@ -273,8 +279,8 @@ round can delay it beyond the poll interval. A write Jira did not take, such as 
 want of a permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round.
 After the fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
 
-Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
-for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
+Only a kept write is sent. A ticket's moves are made in order, so the move to `end`'s status waits for a pending earlier
+one; a failing comment holds back no move. A comment whose answer was lost is looked for on the
 ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
 deleted during that look, it is looked for again at a later try instead of being sent.
 

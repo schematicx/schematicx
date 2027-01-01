@@ -25,11 +25,11 @@ func jiraItem(t *testing.T, s *Store, key string) int {
 	return number
 }
 
-func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
-	// Given G-1 from ABC-7 whose in progress write was kept and then marked done
+func TestAddTicketStateWrite_KeepsNoSecondWriteToTheStationOfTheLatestOne(t *testing.T) {
+	// Given G-1 from ABC-7 whose in progress write for build was kept and then marked done
 	s := openMigrated(t)
 	number := jiraItem(t, s, "ABC-7")
-	first, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime)
+	first, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, "build", writeTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,8 +37,8 @@ func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// When keeping an in progress write of G-1 again
-	again, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime.Add(time.Hour))
+	// When keeping an in progress write of G-1 for build again
+	again, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, "build", writeTime.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +46,74 @@ func TestAddTicketStateWrite_KeepsOneWritePerWorkItemAndState(t *testing.T) {
 	// Then it answers the first write, done after one try
 	want := factory.TicketWrite{
 		ID: first.ID, Letter: "G", Number: number, Tracker: factory.JiraTracker, Ticket: "ABC-7",
-		Kind: factory.TicketStateWrite, State: factory.InProgress, CreatedAt: writeTime, Status: factory.WriteDone,
-		Attempts: 1, NextTry: writeTime,
+		Kind: factory.TicketStateWrite, State: factory.InProgress, Station: "build", CreatedAt: writeTime,
+		Status: factory.WriteDone, Attempts: 1, NextTry: writeTime,
 	}
 	if diff := cmp.Diff(want, again); diff != "" {
 		t.Errorf("kept write (-want +got):\n%s", diff)
+	}
+}
+
+func TestAddTicketStateWrite_KeepsANewWriteForAStationTheWorkItemReturnsTo(t *testing.T) {
+	// Given G-1 from ABC-7, admitted at build with its in progress write
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+
+	// When keeping in progress writes for review, build, build again and review
+	for _, station := range []string{"review", "build", "build", "review"} {
+		if _, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, station, writeTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Then the pending writes are for build, review, build and review
+	pending, err := s.PendingTicketWrites(t.Context(), factory.JiraTracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stations []string
+	for _, w := range pending {
+		stations = append(stations, w.Station)
+	}
+	if diff := cmp.Diff([]string{"build", "review", "build", "review"}, stations); diff != "" {
+		t.Errorf("stations of the pending writes (-want +got):\n%s", diff)
+	}
+}
+
+func TestAddTicketStateWrite_KeepsOneDoneWritePerWorkItem(t *testing.T) {
+	// Given G-1 from ABC-7 with a done write, then an in progress write for review
+	s := openMigrated(t)
+	number := jiraItem(t, s, "ABC-7")
+	done, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.Done, "", writeTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, "review", writeTime); err != nil {
+		t.Fatal(err)
+	}
+
+	// When keeping a done write again
+	again, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.Done, "", writeTime.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then it answers the first done write, and G-1 has one done write pending
+	if again.ID != done.ID {
+		t.Errorf("kept write %d, want the first done write %d", again.ID, done.ID)
+	}
+	pending, err := s.PendingTicketWrites(t.Context(), factory.JiraTracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dones int
+	for _, w := range pending {
+		if w.State == factory.Done {
+			dones++
+		}
+	}
+	if dones != 1 {
+		t.Errorf("pending done writes = %d, want 1", dones)
 	}
 }
 
@@ -61,7 +124,7 @@ func TestPendingTicketWrites_ListsThePendingWritesOfTheTrackerOldestFirst(t *tes
 	g1, g2 := jiraItem(t, s, "ABC-7"), jiraItem(t, s, "ABC-8")
 	keep := func(number int, state factory.State) factory.TicketWrite {
 		t.Helper()
-		w, err := s.AddTicketStateWrite(t.Context(), "G", number, state, writeTime)
+		w, err := s.AddTicketStateWrite(t.Context(), "G", number, state, "build", writeTime)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,7 +169,7 @@ func TestSetTicketWriteOutcome_CountsEachTryAndKeepsTheLatestError(t *testing.T)
 	// Given G-1's pending in progress write
 	s := openMigrated(t)
 	number := jiraItem(t, s, "ABC-7")
-	w, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, writeTime)
+	w, err := s.AddTicketStateWrite(t.Context(), "G", number, factory.InProgress, "build", writeTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +191,7 @@ func TestSetTicketWriteOutcome_CountsEachTryAndKeepsTheLatestError(t *testing.T)
 		NextTry: writeTime.Add(time.Hour),
 	}}
 	only := cmpopts.IgnoreFields(factory.TicketWrite{}, "ID", "Letter", "Number", "Tracker", "Ticket", "Kind", "State",
-		"CreatedAt")
+		"Station", "CreatedAt")
 	if diff := cmp.Diff(want, pending, only); diff != "" {
 		t.Errorf("pending writes (-want +got):\n%s", diff)
 	}
