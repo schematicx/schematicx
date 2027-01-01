@@ -21,6 +21,9 @@ const builtinPRSummaryPrompt = "Write the description of a pull request that imp
 	"people who review it. Summarise what the change does and why in a few short paragraphs or a bullet list, " +
 	"based on the diff. Answer with the description only, in Markdown, without a title and without a closing line."
 
+// implementsWorkItem is the fallback body when the title may not be shown.
+const implementsWorkItem = "This PR implements its work item."
+
 const maxPRDiffBytes = 64 << 10
 
 const maxPRDiffStatBytes = 4 << 10
@@ -48,13 +51,13 @@ func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 	closes, implements := "", "This PR implements "+in.title
 	switch titled := !holdsToolCallMarkup(in.title); {
 	case in.ticketKey != "":
-		implements = fmt.Sprintf("This PR implements %s.", in.ticketKey)
+		implements = implementsWorkItem
 	case in.issue != 0 && titled:
 		implements = fmt.Sprintf("This PR implements #%d: %s", in.issue, in.title)
 	case in.issue != 0:
 		implements = fmt.Sprintf("This PR implements #%d.", in.issue)
 	case !titled:
-		implements = "This PR implements its work item."
+		implements = implementsWorkItem
 	}
 	switch {
 	case in.ticketKey != "":

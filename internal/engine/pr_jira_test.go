@@ -36,7 +36,7 @@ func TestOpenPR_NamesTheJiraKeyAndKeepsTheTicketsTextOffGitHub(t *testing.T) {
 		name, script, wantBody string
 	}{
 		{name: "with claude's summary", script: "echo Moves the ledger.", wantBody: "Moves the ledger.\n\nTicket: ABC-12"},
-		{name: "with the fallback body", script: "exit 1", wantBody: "This PR implements ABC-12.\n\nTicket: ABC-12"},
+		{name: "with the fallback body", script: "exit 1", wantBody: "This PR implements its work item.\n\nTicket: ABC-12"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,12 +112,12 @@ func TestOpenPR_FullExamplesSummaryOfAJiraTicketNamesItsKeyOnlyThroughTheEngine(
 	// When the agent commits made.txt and calls open_pr
 	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
 
-	// Then the prompt names ABC-12 and asks for no ticket line, and the body names ABC-12 once
+	// Then the prompt names ABC-12 and neither asks for a ticket line nor names #7, and the body names ABC-12 once
 	got := readFileTrimmed(t, prompt)
 	if !strings.Contains(got, "ABC-12") {
 		t.Errorf("summary prompt = %q, want ABC-12", got)
 	}
-	for _, part := range []string{"#<number>", "**Ticket:**"} {
+	for _, part := range []string{"#<number>", "**Ticket:**", "#7"} {
 		if strings.Contains(got, part) {
 			t.Errorf("summary prompt = %q, want no %q", got, part)
 		}
