@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -484,10 +485,37 @@ func TestLocal_DrainKeepsTheRefusedKeyOfTheFirstAnnouncementItCancels(t *testing
 // only once the take's context ended.
 type lateActionJobs struct {
 	*keyRefusingJobs
+	asked   chan struct{}
 	actions int
 }
 
+func newLateActionJobs() *lateActionJobs {
+	return &lateActionJobs{
+		keyRefusingJobs: &keyRefusingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), noJob: true},
+		asked:           make(chan struct{}, 1),
+	}
+}
+
+func (l *lateActionJobs) waitAsked(t *testing.T) {
+	t.Helper()
+	select {
+	case <-l.asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not ask for an action")
+	}
+}
+
+func (l *lateActionJobs) answered() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.actions
+}
+
 func (l *lateActionJobs) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	select {
+	case l.asked <- struct{}{}:
+	default:
+	}
 	<-ctx.Done()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -500,9 +528,7 @@ func (l *lateActionJobs) TakeAction(ctx context.Context, _ string) (int64, runne
 func TestLocal_DrainCarriesOutNoActionTakenAsTheEngineRefusesTheKey(t *testing.T) {
 	// Given a local runner with G-1's design folder, whose take of an action saving a design file is answered only
 	// once the engine refused the key of its drain
-	jobs := &lateActionJobs{
-		keyRefusingJobs: &keyRefusingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), noJob: true},
-	}
+	jobs := newLateActionJobs()
 	work := pausingClaude(t)
 	design := filepath.Join(work.WorktreePath("G-1"), "design")
 	if err := os.MkdirAll(design, 0o700); err != nil {
@@ -512,7 +538,7 @@ func TestLocal_DrainCarriesOutNoActionTakenAsTheEngineRefusesTheKey(t *testing.T
 	local := &runner.Local{Jobs: jobs, Work: work, Drain: drain, DrainPoll: 5 * time.Millisecond}
 	returned := make(chan error, 1)
 	go func() { returned <- local.Run(t.Context()) }()
-	waitUntil(t, "the runner taking jobs", jobs.taking)
+	jobs.waitAsked(t)
 
 	// When it drains
 	close(drain)
@@ -525,9 +551,52 @@ func TestLocal_DrainCarriesOutNoActionTakenAsTheEngineRefusesTheKey(t *testing.T
 		t.Fatal("Run did not return after the engine refused the key")
 	}
 
-	// Then the design file was not saved
+	// Then the design file was not saved, though the runner got the action
+	if jobs.answered() == 0 {
+		t.Error("the runner got no action")
+	}
 	if _, err := os.Stat(filepath.Join(design, "app.html")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("stat of the design file: %v, want it not saved", err)
+	}
+}
+
+func TestLocal_DrainLogsTheRefusedKeyOnceNamingItsVariable(t *testing.T) {
+	// Given a local runner whose key came from SCHEMATICX_RUNNER_KEY, and whose take of an action is answered only once
+	// the engine refused the key of its drain
+	jobs := newLateActionJobs()
+	var logs strings.Builder
+	var logsMu sync.Mutex
+	drain := make(chan struct{})
+	local := &runner.Local{
+		Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond,
+		KeyEnv: "SCHEMATICX_RUNNER_KEY", Logger: slog.New(slog.NewTextHandler(lockedWriter{w: &logs, mu: &logsMu}, nil)),
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	jobs.waitAsked(t)
+
+	// When it drains
+	close(drain)
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Fatalf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+
+	// Then one line tells of the refused key, and it names the variable
+	logsMu.Lock()
+	defer logsMu.Unlock()
+	var refusals []string
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "the engine refused") {
+			refusals = append(refusals, line)
+		}
+	}
+	if len(refusals) != 1 || !strings.Contains(refusals[0], "SCHEMATICX_RUNNER_KEY") {
+		t.Errorf("lines of the refused key = %q, want one naming SCHEMATICX_RUNNER_KEY", refusals)
 	}
 }
 

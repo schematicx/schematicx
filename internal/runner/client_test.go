@@ -661,8 +661,10 @@ func TestClient_TellsARefusalOfItsKeyFromOtherRefusals(t *testing.T) {
 				writeJSON(t, w, runner.ProtocolError{Error: c.text})
 			})
 
-			// When announcing
-			err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 1})
+			// When announcing, for at most 10 seconds
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
 
 			// Then the error is a refusal, one of the key only for the engine's 401, after one try
 			if !errors.Is(err, runner.ErrCallRefused) {
@@ -700,6 +702,76 @@ func TestClient_KeepsARefusalOfItsKeyThatCameAsItsContextEnded(t *testing.T) {
 	// Then the error is the refusal of the key
 	if !errors.Is(err, runner.ErrWrongKey) {
 		t.Errorf("Announce: %v, want runner.ErrWrongKey", err)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestClient_KeepsARefusalOfItsKeyWhoseBodyIsReadAsItsContextEnds(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine whose refusal of the key has arrived up to its body as the call's context ends
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := strings.NewReader(`{"error":"the runner key is missing or wrong"}`)
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(readerFunc(func(p []byte) (int, error) {
+					cancel()
+					if err := req.Context().Err(); err != nil {
+						return 0, err
+					}
+					return body.Read(p)
+				})),
+			}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then the error is the refusal of the key
+	if !errors.Is(err, runner.ErrWrongKey) {
+		t.Errorf("Announce: %v, want runner.ErrWrongKey", err)
+	}
+}
+
+func TestClient_GivesUpSoonOnARefusalWhoseBodyDoesNotComeAfterItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a 401 whose body never comes, and a call allowed an hour whose context ends while it waits for the body
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &runner.Client{
+		BaseURL: "http://engine.example.com", Key: "k", CallTimeout: time.Hour,
+		HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(readerFunc(func([]byte) (int, error) {
+					cancel()
+					<-req.Context().Done()
+					return 0, req.Context().Err()
+				})),
+			}, nil
+		})},
+	}
+	returned := make(chan error, 1)
+
+	// When announcing
+	go func() { returned <- client.Announce(ctx, "r1", runner.Announcement{Places: 1}) }()
+
+	// Then it fails as cancelled long before the hour passed
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Announce: %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Announce still waits for the body 5 seconds after its context ended")
 	}
 }
 

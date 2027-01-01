@@ -319,10 +319,16 @@ func (c *Client) callTimeout() time.Duration {
 	return c.CallTimeout
 }
 
-// try sends one try of a call, within timeout, and answers its status and body; its error is a failure on the way.
+// refusalReadLimit is how long the body of a 401 may still take to arrive once the call's context ended.
+const refusalReadLimit = time.Second
+
+// try sends one try of a call, within timeout, and answers its status and body; its error is a failure on the way. Once
+// a 401 arrived, its body is read for refusalReadLimit after ctx ended, since only the body tells a refused key.
 func (c *Client) try(ctx context.Context, path string, payload []byte, timeout time.Duration) (int, []byte, error) {
-	tryCtx, cancel := context.WithTimeout(ctx, timeout)
+	tryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
+	stopCancel := context.AfterFunc(ctx, cancel)
+	defer stopCancel()
 	req, err := http.NewRequestWithContext(tryCtx, http.MethodPost, c.BaseURL+ProtocolPath+path,
 		bytes.NewReader(payload))
 	if err != nil {
@@ -340,6 +346,10 @@ func (c *Client) try(ctx context.Context, path string, payload []byte, timeout t
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusUnauthorized && stopCancel() {
+		stopLateCancel := context.AfterFunc(ctx, func() { time.AfterFunc(refusalReadLimit, cancel) })
+		defer stopLateCancel()
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if err != nil {
 		return 0, nil, err

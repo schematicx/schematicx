@@ -345,8 +345,7 @@ func (l *Local) drain(takingCtx context.Context, stopTaking func(), stopAll cont
 		}
 		switch {
 		case errors.Is(err, ErrWrongKey):
-			l.logger().Error("the engine refused the runner's key; stopping the running agents and the runner",
-				"err", err)
+			l.logger().Error("the engine refused "+l.keyName()+"; stopping the running agents and the runner", "err", err)
 			stopAll(fmt.Errorf("drain runner %s: %w", l.holder(), err))
 			stopTaking()
 			return
@@ -389,8 +388,8 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 // key is not carried out, since the engine would not learn of it.
 func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
 	if errors.Is(context.Cause(ctx), ErrWrongKey) {
-		l.logger().Warn("an action came as the engine refused the runner's key; leaving it undone", "job", jobID,
-			"action", req.Kind, "work_item", req.Ref)
+		l.logger().Warn("an action came as the runner stopped; leaving it undone", "job", jobID, "action", req.Kind,
+			"work_item", req.Ref)
 		return
 	}
 	actCtx, cancel := ctx, context.CancelFunc(func() {})

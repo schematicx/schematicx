@@ -28,11 +28,15 @@ func (l *Local) keyRefused(err error) {
 	if !due {
 		return
 	}
-	key := "the runner's key"
-	if l.KeyEnv != "" {
-		key += " in " + l.KeyEnv
+	l.logger().Error("the engine refused "+l.keyName()+"; trying again", "err", err)
+}
+
+// keyName is what the log calls Local's key, with KeyEnv when it is set.
+func (l *Local) keyName() string {
+	if l.KeyEnv == "" {
+		return "the runner's key"
 	}
-	l.logger().Error("the engine refused "+key+"; trying again", "err", err)
+	return "the runner's key in " + l.KeyEnv
 }
 
 func (l *Local) now() time.Time {
