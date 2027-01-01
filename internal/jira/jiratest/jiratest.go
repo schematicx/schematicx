@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/jira"
 )
@@ -37,9 +38,28 @@ type API struct {
 	// commentAnswers are how the next comment POSTs are answered, one each.
 	commentAnswers []Answer
 	commentsPosted int
+	// created counts the issues created, which also orders them in time after every issue Put.
+	created       int
+	createAnswers []Answer
+	linkAnswers   []Answer
+	noSubTaskType bool
+	links         []link
+	histories     map[string][]jira.History
 }
 
-// Answer is how the fake answers one transition or comment POST.
+// link is a Blocks link: blocker blocks blocked.
+type link struct{ blocker, blocked string }
+
+// The issue types the fake's projects offer: a task and, unless RemoveSubTaskType took it, a sub-task.
+var (
+	TaskType    = jira.IssueType{ID: "10001", Name: "Task"}
+	SubTaskType = jira.IssueType{ID: "10003", Name: "Sub-task", Subtask: true}
+)
+
+// putCreated is when every issue Put was created; a created issue is a minute later per issue created before it.
+const putCreated = "2026-12-01T09:00:00.000+0000"
+
+// Answer is how the fake answers one transition, comment, create or link POST.
 type Answer struct {
 	// Apply moves the issue before answering.
 	Apply bool
@@ -60,9 +80,213 @@ func (a *API) Put(key, creator string, labels ...string) {
 			Summary: "Issue " + key, Labels: slices.Clone(labels),
 			Status:  jira.Status{Name: "To Do", StatusCategory: jira.StatusCategory{Key: "new"}},
 			Creator: &jira.User{AccountID: creator}, Reporter: &jira.User{AccountID: creator},
-			Created: "2026-12-01T09:00:00.000+0000",
+			Created: putCreated, Project: &jira.Project{Key: projectOf(key)}, IssueType: &TaskType,
 		},
 	}
+}
+
+func projectOf(key string) string { return key[:max(strings.LastIndex(key, "-"), 0)] }
+
+func numberOf(key string) int {
+	n, _ := strconv.Atoi(key[strings.LastIndex(key, "-")+1:])
+	return n
+}
+
+// SetCreator makes account the creator of issue key.
+func (a *API) SetCreator(key, account string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	issue := a.issues[key]
+	issue.Fields.Creator = &jira.User{AccountID: account}
+	a.issues[key] = issue
+}
+
+// MakeSubTaskOf makes issue key a sub-task of issue parent.
+func (a *API) MakeSubTaskOf(key, parent string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	issue := a.issues[key]
+	issue.Fields.IssueType = &SubTaskType
+	issue.Fields.Parent = &jira.LinkedIssue{Key: parent}
+	a.issues[key] = issue
+}
+
+// RemoveSubTaskType makes the fake's projects offer no sub-task issue type.
+func (a *API) RemoveSubTaskType() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.noSubTaskType = true
+}
+
+// AnswerNextCreates makes the next create POSTs answer as answers do, one each, and the later ones succeed; an Answer
+// that applies keeps the issue.
+func (a *API) AnswerNextCreates(answers ...Answer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.createAnswers = append(a.createAnswers, answers...)
+}
+
+// AnswerNextLinks makes the next issue link POSTs answer as answers do, one each, and the later ones succeed; an Answer
+// that applies keeps the link.
+func (a *API) AnswerNextLinks(answers ...Answer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.linkAnswers = append(a.linkAnswers, answers...)
+}
+
+// AddLabel puts label on issue key as account's change, which its changelog shows.
+func (a *API) AddLabel(key, account, label string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	issue := a.issues[key]
+	before := strings.Join(issue.Fields.Labels, " ")
+	issue.Fields.Labels = append(slices.Clone(issue.Fields.Labels), label)
+	a.issues[key] = issue
+	if a.histories == nil {
+		a.histories = map[string][]jira.History{}
+	}
+	a.histories[key] = append(a.histories[key], jira.History{
+		Author: jira.User{AccountID: account}, Created: jira.FormatTime(createdAt(a.created + len(a.histories[key]) + 1)),
+		Items: []jira.HistoryItem{{Field: "labels", FromString: before, ToString: strings.Join(issue.Fields.Labels, " ")}},
+	})
+}
+
+// Issues answers every issue of the fake, by key, as GetIssue answers it.
+func (a *API) Issues() []jira.Issue {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	issues := make([]jira.Issue, 0, len(a.issues))
+	for key := range a.issues {
+		issues = append(issues, a.withLinks(a.issues[key]))
+	}
+	slices.SortFunc(issues, func(x, y jira.Issue) int { return strings.Compare(x.Key, y.Key) })
+	return issues
+}
+
+// IssueTypes answers TaskType and, unless RemoveSubTaskType took it, SubTaskType.
+func (a *API) IssueTypes(_ context.Context, _ string) ([]jira.IssueType, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.noSubTaskType {
+		return []jira.IssueType{TaskType}, nil
+	}
+	return []jira.IssueType{TaskType, SubTaskType}, nil
+}
+
+// CreateJiraIssue keeps the issue in describes, by Own and numbered after the newest of its project, unless the next
+// create Answer says otherwise. As Jira does, it refuses a sub-task without a parent or in another project than its
+// parent's, a parent that is a sub-task, and a parent for an issue that is no sub-task.
+func (a *API) CreateJiraIssue(_ context.Context, in jira.NewIssue) (jira.Issue, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	refusal := func(message string) error {
+		return &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issue", Code: 400, Messages: message}
+	}
+	types := map[string]jira.IssueType{TaskType.ID: TaskType}
+	if !a.noSubTaskType {
+		types[SubTaskType.ID] = SubTaskType
+	}
+	kind, ok := types[in.IssueType]
+	if !ok {
+		return jira.Issue{}, refusal("no such issue type")
+	}
+	var parent *jira.LinkedIssue
+	if in.Parent != "" {
+		p, ok := a.issues[in.Parent]
+		switch {
+		case !ok:
+			return jira.Issue{}, refusal("no such parent")
+		case !kind.Subtask || p.Fields.IssueType != nil && p.Fields.IssueType.Subtask || projectOf(in.Parent) != in.Project:
+			return jira.Issue{}, refusal("the parent cannot have this issue")
+		}
+		parent = &jira.LinkedIssue{ID: p.ID, Key: p.Key, Fields: jira.LinkedFields{Summary: p.Fields.Summary, Status: p.Fields.Status}}
+	} else if kind.Subtask {
+		return jira.Issue{}, refusal("a sub-task needs a parent")
+	}
+	answer := Answer{Apply: true}
+	if len(a.createAnswers) > 0 {
+		answer, a.createAnswers = a.createAnswers[0], a.createAnswers[1:]
+	}
+	var created jira.Issue
+	if answer.Apply {
+		if a.issues == nil {
+			a.issues = map[string]jira.Issue{}
+		}
+		number := 0
+		for key := range a.issues {
+			if projectOf(key) == in.Project {
+				number = max(number, numberOf(key))
+			}
+		}
+		a.created++
+		key := in.Project + "-" + strconv.Itoa(number+1)
+		created = jira.Issue{
+			ID: "1" + strconv.Itoa(number+1), Key: key,
+			Fields: jira.Fields{
+				Summary: in.Summary, Description: append(json.RawMessage(nil), in.Description...),
+				Status:  jira.Status{Name: "To Do", StatusCategory: jira.StatusCategory{Key: "new"}},
+				Creator: &jira.User{AccountID: Own}, Reporter: &jira.User{AccountID: Own},
+				Created: jira.FormatTime(createdAt(a.created)), Parent: parent,
+				Project: &jira.Project{Key: in.Project}, IssueType: &kind,
+			},
+		}
+		a.issues[key] = created
+	}
+	if answer.Err != nil {
+		return jira.Issue{}, answer.Err
+	}
+	return jira.Issue{ID: created.ID, Key: created.Key}, nil
+}
+
+// AddBlockLink keeps blocker as blocking blocked, unless the next link Answer says otherwise; an issue that is not
+// there is answered with a 404.
+func (a *API) AddBlockLink(_ context.Context, blocker, blocked string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, key := range []string{blocker, blocked} {
+		if _, ok := a.issues[key]; !ok {
+			return &jira.StatusError{Method: http.MethodPost, Path: "/rest/api/3/issueLink", Code: 404}
+		}
+	}
+	answer := Answer{Apply: true}
+	if len(a.linkAnswers) > 0 {
+		answer, a.linkAnswers = a.linkAnswers[0], a.linkAnswers[1:]
+	}
+	if answer.Apply {
+		a.links = append(a.links, link{blocker: blocker, blocked: blocked})
+	}
+	return answer.Err
+}
+
+// createdAt is when the n-th issue created was created.
+func createdAt(n int) time.Time {
+	start, _ := time.Parse("2006-01-02T15:04:05.000-0700", putCreated)
+	return start.Add(time.Duration(n) * time.Minute)
+}
+
+// withLinks is issue with the links kept for it, each naming the other issue as it is now.
+func (a *API) withLinks(issue jira.Issue) jira.Issue {
+	linked := func(key string) *jira.LinkedIssue {
+		other := a.issues[key]
+		return &jira.LinkedIssue{
+			ID: other.ID, Key: key, Fields: jira.LinkedFields{Summary: other.Fields.Summary, Status: other.Fields.Status},
+		}
+	}
+	issue.Fields.IssueLinks = nil
+	blocks := jira.LinkType{Name: jira.BlocksLink, Inward: "is blocked by", Outward: "blocks"}
+	for _, l := range a.links {
+		switch issue.Key {
+		case l.blocked:
+			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, InwardIssue: linked(l.blocker)})
+		case l.blocker:
+			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, OutwardIssue: linked(l.blocked)})
+		}
+	}
+	if issue.Fields.Parent != nil {
+		parent := linked(issue.Fields.Parent.Key)
+		issue.Fields.Parent = parent
+	}
+	return issue
 }
 
 // SetWorkflow makes the fake offer transitions, nil for none, instead of Workflow.
@@ -93,17 +317,32 @@ func (a *API) Category(key string) string {
 	return a.issues[key].Fields.Status.StatusCategory.Key
 }
 
-// Search answers every issue of the project the JQL names in a `project = "<key>"` clause, by key.
+// Search answers, ordered by created and then by key, the sub-tasks of the issue a `parent = "<key>"` clause names,
+// or else every issue of the project a `project = "<key>"` clause names; DESC reverses the order.
 func (a *API) Search(_ context.Context, jql string) ([]jira.Issue, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var found []jira.Issue
 	for key, issue := range a.issues {
-		if strings.Contains(jql, `project = "`+key[:strings.LastIndex(key, "-")]+`"`) {
-			found = append(found, issue)
+		var matches bool
+		if strings.HasPrefix(jql, "parent = ") {
+			matches = issue.Fields.Parent != nil && strings.HasPrefix(jql, `parent = "`+issue.Fields.Parent.Key+`"`)
+		} else {
+			matches = strings.Contains(jql, `project = "`+projectOf(key)+`"`)
+		}
+		if matches {
+			found = append(found, a.withLinks(issue))
 		}
 	}
-	slices.SortFunc(found, func(x, y jira.Issue) int { return strings.Compare(x.Key, y.Key) })
+	slices.SortFunc(found, func(x, y jira.Issue) int {
+		if c := strings.Compare(x.Fields.Created, y.Fields.Created); c != 0 {
+			return c
+		}
+		return strings.Compare(x.Key, y.Key)
+	})
+	if strings.HasSuffix(jql, " DESC") {
+		slices.Reverse(found)
+	}
 	return found, nil
 }
 
@@ -115,15 +354,17 @@ func (a *API) GetIssue(_ context.Context, key string) (jira.Issue, error) {
 	if !ok {
 		return jira.Issue{}, &jira.StatusError{Method: http.MethodGet, Path: "/rest/api/3/issue/" + key, Code: 404}
 	}
-	return issue, nil
+	return a.withLinks(issue), nil
 }
 
-// Changelog answers no changes, so the creator added every label, read by Own.
+// Changelog answers the labels AddLabel added, so the creator added every other label, read by Own.
 func (a *API) Changelog(ctx context.Context, key string) (jira.Changelog, error) {
 	if _, err := a.GetIssue(ctx, key); err != nil {
 		return jira.Changelog{}, err
 	}
-	return jira.Changelog{Own: Own}, nil
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return jira.Changelog{Own: Own, Histories: slices.Clone(a.histories[key])}, nil
 }
 
 // Transitions answers the workflow's transitions for issue key.

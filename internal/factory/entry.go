@@ -229,6 +229,10 @@ type SubissueData struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	At     string `json:"at"`
+	// Key and URL name a sub-task of a tracker other than GitHub (ABC-13), whose Number alone names no ticket; both are
+	// "" for a GitHub sub-issue.
+	Key string `json:"key,omitempty"`
+	URL string `json:"url,omitempty"`
 }
 
 // CommentData is a comment entry's data: the full Text the agent posted as a comment on the work item's PR #PR, and

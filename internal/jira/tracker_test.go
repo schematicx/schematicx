@@ -47,13 +47,10 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) trackertest.Harness {
 		tracker, fake, _ := newTracker(t)
 		return trackertest.Harness{
-			Tracker: tracker,
-			Repo:    "ABC",
-			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
-			Unsupported: []trackertest.Operation{
-				trackertest.SubTasks, trackertest.CreateSubTask, trackertest.Blockers, trackertest.AddLabel,
-				trackertest.List,
-			},
+			Tracker:     tracker,
+			Repo:        "ABC",
+			Key:         func(n int) string { return "ABC-" + strconv.Itoa(n) },
+			Unsupported: []trackertest.Operation{trackertest.AddLabel, trackertest.List},
 			Comments:    fake.commented,
 			ForwardOnly: true,
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
@@ -280,21 +277,13 @@ func TestTracker_StartedByFailsWhileTheAccessesAccountIsUnknown(t *testing.T) {
 	}
 }
 
-func TestTracker_WritesButMovesAndListsAnswerErrUnsupported(t *testing.T) {
+func TestTracker_AddLabelAndListAnswerErrUnsupported(t *testing.T) {
 	tracker, fake, _ := newTracker(t)
 	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
 	tests := []struct {
 		name string
 		call func() error
 	}{
-		{"Newest", func() error { _, err := tracker.Newest(t.Context(), "ABC-1"); return err }},
-		{"CreateSubTask", func() error {
-			_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Sub"})
-			return err
-		}},
-		{"LinkSubTask", func() error { return tracker.LinkSubTask(t.Context(), "ABC-1", "ABC-2", nil) }},
-		{"SubTasks", func() error { _, err := tracker.SubTasks(t.Context(), "ABC-1"); return err }},
-		{"Blockers", func() error { _, err := tracker.Blockers(t.Context(), "ABC-1"); return err }},
 		{"AddLabel", func() error { return tracker.AddLabel(t.Context(), "ABC-1", "done") }},
 		{"List", func() error {
 			_, err := tracker.List(t.Context(), "ABC", ticket.ListQuery{States: ticket.AnyState, Limit: 5})

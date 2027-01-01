@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
@@ -67,15 +69,19 @@ func (s ToolSet) subTasks(ctx context.Context, tool string) (TicketTracker, []fa
 	if s.run.TicketKey == "" {
 		return nil, nil, noIssue, false
 	}
+	if _, ok := parseTicketKey(s.run.TicketKey); !ok {
+		return nil, nil, refused(fmt.Sprintf("%s: the keys of this work item's tracker, such as %s, don't name "+
+			"sub-tasks by number; build the work without them.", tool, s.run.TicketKey)), false
+	}
 	if s.tickets() == nil {
-		return nil, nil, refused(tool + " cannot reach GitHub: no GitHub client is set up."), false
+		return nil, nil, refused(tool + " cannot reach the tracker: no tracker is set up."), false
 	}
 	subs, err := s.tickets().SubTasks(ctx, s.run.TicketKey)
 	if errors.Is(err, ticket.ErrUnsupported) {
 		return nil, nil, refused(tool + ": " + noSubTasksReadable), false
 	}
 	if err != nil {
-		return nil, nil, refused(tool + " could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)), false
+		return nil, nil, refused(tool + " could not read the tracker: " + commandoutput.FirstLine(err.Error(), err)), false
 	}
 	return s.tickets(), subs, ToolResult{}, true
 }
@@ -94,12 +100,13 @@ func (s ToolSet) subTask(tool string, subs []factory.Ticket, number int) (factor
 		}
 		elsewhere = sub.Key
 	}
-	parent := keyNumber(s.run.TicketKey)
+	parent := s.subTaskName(s.run.TicketKey)
 	if elsewhere != "" {
-		return factory.Ticket{}, refused(fmt.Sprintf("%s refuses %s: it lives in another repo than #%d, and only "+
-			"sub-issues in the issue's own repo are built, so nothing is written to it.", tool, elsewhere, parent)), false
+		return factory.Ticket{}, refused(fmt.Sprintf("%s refuses %s: it lives in another %s than %s, and only "+
+			"sub-issues in the issue's own %[3]s are built, so nothing is written to it.", tool, elsewhere,
+			s.scopeWord(), parent)), false
 	}
-	return factory.Ticket{}, refused(fmt.Sprintf("#%d is not a sub-issue of #%d.", number, parent)), false
+	return factory.Ticket{}, refused(fmt.Sprintf("%s is not a sub-issue of %s.", s.numberName(number), parent)), false
 }
 
 // inTicketRepo reports whether the ticket key names a ticket in the repo of the work item's ticket.
@@ -107,27 +114,77 @@ func (s ToolSet) inTicketRepo(key string) bool {
 	return sameRepo(key, s.run.TicketKey)
 }
 
-// sameRepo reports whether ticket keys a and b, such as owner/repo#12, are in one repo; GitHub ignores case in it.
+// sameRepo reports whether ticket keys a and b are in one scope: one repo for GitHub's owner/repo#12, whose case GitHub
+// ignores, or one project for Jira's ABC-12.
 func sameRepo(a, b string) bool {
-	repoOf := func(key string) string { return key[:max(strings.LastIndexByte(key, '#'), 0)] }
-	return strings.EqualFold(repoOf(a), repoOf(b))
+	ka, okA := parseTicketKey(a)
+	kb, okB := parseTicketKey(b)
+	return okA && okB && ka.jira == kb.jira && strings.EqualFold(ka.scope, kb.scope)
 }
 
-// subTaskName is #<n> for a sub-task in the repo of the work item's ticket, and the whole key for one in another repo.
+// subTaskName is #<n> for a GitHub sub-task in the repo of the work item's ticket, and the whole key for a Jira one
+// (ABC-13) or one in another repo.
 func (s ToolSet) subTaskName(key string) string {
-	if !s.inTicketRepo(key) {
+	k, ok := parseTicketKey(key)
+	if !ok || k.jira || !s.inTicketRepo(key) {
 		return key
 	}
-	return "#" + strconv.Itoa(keyNumber(key))
+	return "#" + strconv.Itoa(k.number)
 }
 
-// keyNumber is the number after the last # of a ticket key such as owner/repo#12, 0 when it has none.
-func keyNumber(key string) int {
-	n, err := strconv.Atoi(key[strings.LastIndexByte(key, '#')+1:])
-	if err != nil || n <= 0 {
-		return 0
+// numberName is how subTaskName names the sub-task numbered number in the scope of the work item's ticket.
+func (s ToolSet) numberName(number int) string {
+	return s.subTaskName(s.keyInTicketScope(number))
+}
+
+// keyInTicketScope is the key of the ticket numbered number in the scope of the work item's ticket.
+func (s ToolSet) keyInTicketScope(number int) string {
+	k, _ := parseTicketKey(s.run.TicketKey)
+	if k.jira {
+		return k.scope + "-" + strconv.Itoa(number)
 	}
-	return n
+	return k.scope + "#" + strconv.Itoa(number)
+}
+
+// scopeWord is what the scope of the work item's ticket is called: a repo on GitHub, a project in Jira.
+func (s ToolSet) scopeWord() string {
+	if k, _ := parseTicketKey(s.run.TicketKey); k.jira {
+		return "project"
+	}
+	return "repo"
+}
+
+// numberedKey is a ticket key that names a ticket by a number within a scope: GitHub's owner/repo#12, in the repo
+// owner/repo, or Jira's ABC-12, in the project ABC, whose keys number its issues uniquely too.
+type numberedKey struct {
+	scope  string
+	number int
+	jira   bool
+}
+
+var jiraKeyPattern = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)-([1-9][0-9]*)$`)
+
+// parseTicketKey is key's scope and number, or false for a key of neither form.
+func parseTicketKey(key string) (numberedKey, bool) {
+	if m := jiraKeyPattern.FindStringSubmatch(key); m != nil {
+		n, err := strconv.Atoi(m[2])
+		return numberedKey{scope: m[1], number: n, jira: true}, err == nil
+	}
+	i := strings.LastIndexByte(key, '#')
+	if i <= 0 {
+		return numberedKey{}, false
+	}
+	n, err := strconv.Atoi(key[i+1:])
+	if err != nil || n <= 0 || strconv.Itoa(n) != key[i+1:] {
+		return numberedKey{}, false
+	}
+	return numberedKey{scope: key[:i], number: n}, true
+}
+
+// keyNumber is the number of a ticket key such as owner/repo#12 or ABC-12, 0 when it has none.
+func keyNumber(key string) int {
+	k, _ := parseTicketKey(key)
+	return k.number
 }
 
 // GitHub's refusal may span several lines, so taking only the first can lose the reason.
@@ -263,6 +320,9 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		!slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == createSubissueName }) {
 		return ""
 	}
+	if _, ok := parseTicketKey(s.run.TicketKey); !ok {
+		return ""
+	}
 	const refusal = "this station needs at least one sub-issue before finish: call create_subissue"
 	noSubTasks, err := s.trackerCannotCreateSubTasks(ctx)
 	if err != nil {
@@ -272,14 +332,14 @@ func (s ToolSet) needsSubIssue(ctx context.Context) string {
 		return ""
 	}
 	if s.engine.Tickets == nil {
-		return refusal + "; no GitHub client is set up to check"
+		return refusal + "; no tracker is set up to check"
 	}
 	subs, err := s.engine.Tickets.SubTasks(ctx, s.run.TicketKey)
 	if errors.Is(err, ticket.ErrUnsupported) {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)
+		return refusal + "; could not read the tracker: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return s.inTicketRepo(sub.Key) }) {
 		return refusal
@@ -510,6 +570,7 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
+	name := s.subTaskName(sub.Key)
 	merged, err := s.mergedSubtasks(ctx)
 	if err != nil {
 		return refused(startSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
@@ -517,21 +578,19 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	doneLabel := s.subissueDoneLabel()
 	switch s.progressOf(sub, doneLabel, merged) {
 	case progressMerged:
-		return ToolResult{Text: fmt.Sprintf("#%d is already merged; nothing to build.", number)}, nil
+		return ToolResult{Text: fmt.Sprintf("%s is already merged; nothing to build.", name)}, nil
 	case progressSkipped:
-		return refused(fmt.Sprintf("#%d is skipped: it is closed without being merged, so it is not built.",
-			number)), nil
+		return refused(fmt.Sprintf("%s is skipped: it is closed without being merged, so it is not built.",
+			name)), nil
 	}
 	// A tracker that cannot say what blocks a task must not stop it from being built.
 	blocking, blockerErr := s.stillBlocking(ctx, sub, subs, doneLabel, merged)
 	if len(blocking) > 0 {
 		return refused(fmt.Sprintf("%s is blocked by %s: start it once each is merged or skipped.",
-			s.subTaskName(sub.Key), strings.Join(blocking, ", "))), nil
+			name, strings.Join(blocking, ", "))), nil
 	}
 	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
-		Action: factory.SubissueStarted, Number: number, Title: sub.Title, At: formatTime(at),
-	}, at)
+	entry, err := factory.NewEntry(factory.KindSubissue, s.subissueData(factory.SubissueStarted, sub, at), at)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
@@ -539,18 +598,18 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if err := s.engine.addRunEntry(ctx, s.run.ID, ref, entry, stationRunAgent(s.run)); err != nil {
 		return ToolResult{}, fmt.Errorf("record start of sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
-	text := fmt.Sprintf("<subissue>\n#%d %s\n\n%s\n</subissue>\n\n"+
+	text := fmt.Sprintf("<subissue>\n%s %s\n\n%s\n</subissue>\n\n"+
 		"Spawn the implement station with this sub-issue as its message and subissue %d (spawn). Once every free "+
 		"sub-issue of this round is spawned, call wait once, then merge_subissue with number %d and the branch of "+
 		"the result that names Sub-issue: #%d.",
-		number, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number, number, number)
+		name, tagEscaper.Replace(sub.Title), tagEscaper.Replace(strings.TrimSpace(sub.Text)), number, number, number)
 	switch {
 	case errors.Is(blockerErr, ticket.ErrUnsupported):
 		text += fmt.Sprintf("\n\nThe tracker cannot say what blocks a task, so start_subissue could not check the "+
-			"blockers of #%d; make sure none is still to build.", number)
+			"blockers of %s; make sure none is still to build.", name)
 	case blockerErr != nil:
-		text += fmt.Sprintf("\n\nstart_subissue could not check the blockers of #%d (%s); make sure none is still "+
-			"to build.", number, commandoutput.FirstLine(blockerErr.Error(), blockerErr))
+		text += fmt.Sprintf("\n\nstart_subissue could not check the blockers of %s (%s); make sure none is still "+
+			"to build.", name, commandoutput.FirstLine(blockerErr.Error(), blockerErr))
 	}
 	return ToolResult{Text: text}, nil
 }
@@ -563,16 +622,19 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 		!slices.ContainsFunc(s.station.Tools, func(t factory.Tool) bool { return t.Name == startSubissueName }) {
 		return ""
 	}
+	if _, ok := parseTicketKey(s.run.TicketKey); !ok {
+		return ""
+	}
 	const refusal = "this station needs every sub-issue merged or skipped before finish"
 	if s.engine.Tickets == nil {
-		return refusal + "; no GitHub client is set up to check"
+		return refusal + "; no tracker is set up to check"
 	}
 	subs, err := s.engine.Tickets.SubTasks(ctx, s.run.TicketKey)
 	if errors.Is(err, ticket.ErrUnsupported) {
 		return ""
 	}
 	if err != nil {
-		return refusal + "; could not read GitHub: " + commandoutput.FirstLine(err.Error(), err)
+		return refusal + "; could not read the tracker: " + commandoutput.FirstLine(err.Error(), err)
 	}
 	if len(subs) == 0 {
 		return ""
@@ -599,10 +661,10 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 			"before finish.")
 	}
 	if len(elsewhere) > 0 {
-		parts = append(parts, "Open sub-issues in another repo than #"+strconv.Itoa(keyNumber(s.run.TicketKey))+": "+
+		parent := s.subTaskName(s.run.TicketKey)
+		parts = append(parts, "Open sub-issues in another "+s.scopeWord()+" than "+parent+": "+
 			strings.Join(elsewhere, ", ")+
-			". No tool writes there: a person must close each or unlink it from #"+
-			strconv.Itoa(keyNumber(s.run.TicketKey))+" before finish.")
+			". No tool writes there: a person must close each or unlink it from "+parent+" before finish.")
 	}
 	return strings.Join(parts, " ")
 }
@@ -820,9 +882,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.Ticket) error {
 	number := keyNumber(sub.Key)
 	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
-		Action: action, Number: number, Title: sub.Title, At: formatTime(at),
-	}, at)
+	entry, err := factory.NewEntry(factory.KindSubissue, s.subissueData(action, sub, at), at)
 	if err == nil {
 		err = s.engine.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 	}
@@ -830,6 +890,16 @@ func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.
 		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, number, s.run.ID, err)
 	}
 	return nil
+}
+
+// subissueData is the entry data of action on sub at at; a Jira sub-task, which its number alone does not name, is
+// named by its key and URL too.
+func (s ToolSet) subissueData(action string, sub factory.Ticket, at time.Time) factory.SubissueData {
+	data := factory.SubissueData{Action: action, Number: keyNumber(sub.Key), Title: sub.Title, At: formatTime(at)}
+	if k, ok := parseTicketKey(sub.Key); ok && k.jira {
+		data.Key, data.URL = sub.Key, sub.URL
+	}
+	return data
 }
 
 // Recreates skip_subissue of BuildSubIssues of the old engine at 723c29a5.

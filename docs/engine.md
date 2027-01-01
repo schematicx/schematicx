@@ -169,8 +169,9 @@ converts to its own format; GitHub shows it as it is.
 Sub-tasks count only in the ticket's own repo, where a number names exactly one; a sub-task in another repo is refused
 by every tool and named by `finish` while it is open (#680 brings them back, with full keys).
 
-Two limits stay for now, until the first tracker that has them (#679): the engine expects a ticket's key to end in a
-number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
+The agent picks a sub-task by its number: the one after `#` of a GitHub key (`owner/repo#13`) or after `-` of a Jira
+key (`ABC-13`). A work item whose ticket key has neither form gets a refusal from every sub-issue tool saying its
+tracker's keys don't name sub-tasks by number. A tracker that lists sub-tasks must also be able to close them, or a
 skipped or merged sub-task still counts as pending at `finish`.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
@@ -263,7 +264,19 @@ for a pending In progress; a failing comment holds back no move. A comment whose
 ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
 deleted during that look, it is looked for again at a later try instead of being sent.
 
-Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
+A Jira ticket's parts are Jira sub-tasks: `create_subissue` creates an issue of the project's sub-task type with the
+ticket as its parent, so in the ticket's project, without labels, and a Blocks link from each `blocked_by` sub-task. Its
+text ends with a marker of the attempt, by which a sub-task whose answer was lost is found among the ticket's
+sub-tasks created by the gateway's account, so that filing the task again does not create a second one. Jira puts a
+sub-task in its parent's project, whose keys number its issues uniquely, so the tools take a sub-task's number as they
+do on GitHub and name it by its whole key (`ABC-13`); a sub-task in another project, such as a moved one, is refused
+by its key. The
+`subissue` entries of a Jira sub-task carry its `key` and `url`. Two tickets cannot get sub-tasks, and
+`create_subissue` answers why, creating nothing: one of a project without a sub-task issue type, and one that is itself
+a sub-task. The gateway's account creates the sub-tasks, so a label it puts on one starts no work, as with any ticket
+([Jira](#jira)); one a trusted account adds does.
+
+Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
 nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
