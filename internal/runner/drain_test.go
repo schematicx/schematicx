@@ -452,10 +452,8 @@ func TestLocal_DrainStopsASilentTurnWhenTheKeyIsRefusedAfterTheDrainingAnnouncem
 		Jobs: jobs, Work: gatedClaude(t, started, release), Drain: drain, DrainPoll: 5 * time.Millisecond,
 		ShutdownReportLimit: 100 * time.Millisecond,
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
 	returned := make(chan error, 1)
-	go func() { returned <- local.Run(ctx) }()
+	go func() { returned <- local.Run(t.Context()) }()
 	waitUntil(t, "claude starting", func() bool {
 		_, err := os.Stat(started)
 		return err == nil
@@ -471,8 +469,6 @@ func TestLocal_DrainStopsASilentTurnWhenTheKeyIsRefusedAfterTheDrainingAnnouncem
 			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
 		}
 	case <-time.After(10 * time.Second):
-		cancel()
-		<-returned
 		t.Fatal("Run did not return after the engine refused the key")
 	}
 }
