@@ -171,8 +171,17 @@ by every tool and named by `finish` while it is open (#680 brings them back, wit
 
 The agent picks a sub-task by its number: the one after `#` of a GitHub key (`owner/repo#13`) or after `-` of a Jira
 key (`ABC-13`). A work item whose ticket key has neither form gets a refusal from every sub-issue tool saying its
-tracker's keys don't name sub-tasks by number. A tracker that lists sub-tasks must also be able to close them, or a
-skipped or merged sub-task still counts as pending at `finish`.
+tracker's keys don't name sub-tasks by number.
+
+A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
+instead, and a workflow that offers no move to done leaves it as it is without a word to the agent. `skip_subissue`
+comments the reason, then sets the sub-task done as not planned; Jira takes a done-category status named Won't Do,
+else Cancelled or Canceled, else any done one. When the tracker cannot set states (`ErrUnsupported`) or the workflow
+offers no move to done (`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and
+answered as skipped but still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits
+for it, in this run and the work item's later ones. Any other failure to close refuses the skip and records nothing,
+so it can be tried again. When the merged work item ends, a sub-task a run recorded skipped that is still open is set
+done as not planned, the other open ones as completed.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its

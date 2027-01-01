@@ -277,3 +277,119 @@ func TestSubissueTools_RefuseAWorkItemWhoseTicketKeyNamesNoNumber(t *testing.T) 
 		t.Errorf("GitHub got %d POSTs, want none", len(posts))
 	}
 }
+
+// jiraStatus is the name of the status of issue key in api.
+func jiraStatus(api *jiratest.API, key string) string {
+	for _, issue := range api.Issues() {
+		if issue.Key == key {
+			return issue.Fields.Status.Name
+		}
+	}
+	return ""
+}
+
+func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
+	t.Parallel()
+
+	// Given a build station on Jira's ABC-12 with its open sub-task ABC-13, a tracker without labels as the labeler,
+	// and a build agent that spawns implement, waits and merges its branch for 13
+	api := &jiratest.API{}
+	f := jiraTicketFixture(t, api, &bytes.Buffer{},
+		factory.Station{
+			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
+		},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	f.engine.Labels = jira.NewTracker(api, jiraSite)
+	gitIn(t, f.personClone, "config", "user.name", "test")
+	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(13, implementBranch))
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then the merge is answered without a problem, ABC-13 is in Done, and the merged entry names it by key and URL
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if answer.IsError || !strings.HasSuffix(answer.Content[0].Text, "is done.") {
+		t.Errorf("answer = %+v, want that 13 is done and nothing more", answer)
+	}
+	if status := jiraStatus(api, "ABC-13"); status != "Done" {
+		t.Errorf("status of ABC-13 = %q, want Done", status)
+	}
+	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
+	want := []factory.SubissueData{{
+		Action: "merged", Number: 13, Title: "Issue ABC-13", At: at, Key: "ABC-13", URL: jiraSite + "/browse/ABC-13",
+	}}
+	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
+		t.Errorf("subissue entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers Done and Won't Do
+	api := &jiratest.API{}
+	f := jiraPlanFixture(t, api, newSubIssuesGitHub())
+	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
+	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
+	done := jira.StatusCategory{Key: "done"}
+	api.SetWorkflow(append(jiratest.Workflow(), jira.Transition{
+		ID: "41", To: jira.Status{Name: "Won't Do", StatusCategory: done},
+	}))
+
+	// When the agent creates sub-task ABC-13 and skips it
+	answers := toolsRun(t, f,
+		toolCall{"create_subissue", subissueArgs("Add the label")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+	)
+
+	// Then ABC-13 got the skip comment and is in Won't Do
+	if answers[1].IsError {
+		t.Errorf("skip_subissue = %+v, want it accepted", answers[1])
+	}
+	comments := api.CommentsOn("ABC-13")
+	if len(comments) != 1 || !strings.HasPrefix(jira.Markdown(comments[0].Body), "Skipped: covered by ABC-14") {
+		t.Errorf("comments on ABC-13 = %+v, want one starting Skipped: covered by ABC-14", comments)
+	}
+	if status := jiraStatus(api, "ABC-13"); status != "Won't Do" {
+		t.Errorf("status of ABC-13 = %q, want Won't Do", status)
+	}
+}
+
+func TestSkipSubissue_LeavesOpenAndRecordsAJiraSubTaskWhoseWorkflowOffersNoDoneMove(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers only In Progress
+	api := &jiratest.API{}
+	f := jiraPlanFixture(t, api, newSubIssuesGitHub())
+	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
+	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
+	api.SetWorkflow(jiratest.Workflow()[:1])
+
+	// When the agent creates sub-task ABC-13, skips it and lists the sub-issues
+	answers := answerTexts(toolsRun(t, f,
+		toolCall{"create_subissue", subissueArgs("Add the label")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+		toolCall{"list_subissues", "{}"},
+	))
+
+	// Then ABC-13 got the comment, stays in To Do, and is listed as skipped
+	if len(api.CommentsOn("ABC-13")) != 1 {
+		t.Errorf("comments on ABC-13 = %+v, want one", api.CommentsOn("ABC-13"))
+	}
+	if status := jiraStatus(api, "ABC-13"); status != "To Do" {
+		t.Errorf("status of ABC-13 = %q, want To Do", status)
+	}
+	if !strings.Contains(answers[1], "stays open in the tracker") {
+		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open", answers[1])
+	}
+	if answers[2] != "ABC-13 [skipped] Add the label" {
+		t.Errorf("list_subissues = %q, want ABC-13 [skipped] Add the label", answers[2])
+	}
+}

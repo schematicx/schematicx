@@ -139,11 +139,34 @@ func (s ToolSet) numberName(number int) string {
 
 // keyInTicketScope is the key of the ticket numbered number in the scope of the work item's ticket.
 func (s ToolSet) keyInTicketScope(number int) string {
-	k, _ := parseTicketKey(s.run.TicketKey)
+	return keyInScope(s.run.TicketKey, number)
+}
+
+// keyInScope is the key of the ticket numbered number in the scope of the ticket with key.
+func keyInScope(key string, number int) string {
+	k, _ := parseTicketKey(key)
 	if k.jira {
 		return k.scope + "-" + strconv.Itoa(number)
 	}
 	return k.scope + "#" + strconv.Itoa(number)
+}
+
+// subissueKeys is the keys, lower-cased, of the sub-tasks of the ticket parentKey that entries of kind subissue record
+// with data that keep holds; an entry without a key names the sub-task numbered as it is in parentKey's scope.
+func subissueKeys(entries []factory.Entry, parentKey string, keep func(factory.SubissueData) bool) map[string]bool {
+	keys := map[string]bool{}
+	for _, e := range entries {
+		var data factory.SubissueData
+		if e.Kind != factory.KindSubissue || json.Unmarshal(e.Data, &data) != nil || !keep(data) {
+			continue
+		}
+		key := data.Key
+		if key == "" {
+			key = keyInScope(parentKey, data.Number)
+		}
+		keys[strings.ToLower(key)] = true
+	}
+	return keys
 }
 
 // scopeWord is what the scope of the work item's ticket is called: a repo on GitHub, a project in Jira.
@@ -433,18 +456,17 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	if len(subs) == 0 {
 		return ToolResult{Text: "This ticket has no sub-issues: build the work yourself."}, nil
 	}
-	merged, err := s.mergedSubtasks(ctx)
+	facts, err := s.readProgress(ctx)
 	if err != nil {
-		return refused(listSubissuesName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
+		return refused(listSubissuesName + " could not " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	doneLabel := s.subissueDoneLabel()
 	lines := make([]string, 0, len(subs)+1)
 	var blockerErr error
 	for _, sub := range subs {
-		progress := s.progressOf(sub, doneLabel, merged)
+		progress := s.progressOf(sub, facts)
 		var blocking []string
 		if progress == progressTodo {
-			blocking, err = s.stillBlocking(ctx, sub, subs, doneLabel, merged)
+			blocking, err = s.stillBlocking(ctx, sub, subs, facts)
 			if err != nil && blockerErr == nil {
 				blockerErr = err
 			}
@@ -467,8 +489,7 @@ func callListSubissues(ctx context.Context, s ToolSet, args json.RawMessage) (To
 
 // stillBlocking names the blockers of sub that still block it. A sub-issue of subs blocks while its progress is todo
 // and is named as subTaskName names it; any other ticket blocks until it is done and is named by its whole key.
-func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []factory.Ticket, doneLabel string,
-	merged map[int]bool,
+func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []factory.Ticket, facts progressFacts,
 ) ([]string, error) {
 	blockers, err := s.tickets().Blockers(ctx, sub.Key)
 	if err != nil {
@@ -486,7 +507,7 @@ func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []f
 			sibling.State = blocker.State
 		}
 		switch {
-		case i >= 0 && s.progressOf(sibling, doneLabel, merged) == progressTodo:
+		case i >= 0 && s.progressOf(sibling, facts) == progressTodo:
 			names = append(names, s.subTaskName(sibling.Key))
 		case i < 0 && blocker.State != factory.Done:
 			names = append(names, blocker.Key)
@@ -495,14 +516,39 @@ func (s ToolSet) stillBlocking(ctx context.Context, sub factory.Ticket, subs []f
 	return names, nil
 }
 
-// progressOf is sub's progress, merged, skipped or todo, given the factory's done label and the sub-issue numbers that
-// commits of the work item's branch name. A sub-issue in another repo than the ticket's is never merged: trailers name
-// numbers only, and no tool labels it.
-func (s ToolSet) progressOf(sub factory.Ticket, doneLabel string, merged map[int]bool) string {
+// progressFacts is what tells a sub-issue's progress besides its ticket: the factory's done label, the sub-issue
+// numbers that commits of the work item's branch name, and the keys of sub-tasks a skip left open in the tracker.
+type progressFacts struct {
+	doneLabel string
+	merged    map[int]bool
+	leftOpen  map[string]bool
+}
+
+// readProgress reads the progressFacts of the work item, with an error that says what it could not read.
+func (s ToolSet) readProgress(ctx context.Context) (progressFacts, error) {
+	merged, err := s.mergedSubtasks(ctx)
+	if err != nil {
+		return progressFacts{}, fmt.Errorf("read the work item's branch: %w", err)
+	}
+	// Every run counts: a skip a failed run recorded stays a skip at its retry.
+	entries, err := s.engine.Store.WorkItemEntries(ctx, s.run.Letter, s.run.Number, factory.KindSubissue)
+	if err != nil {
+		return progressFacts{}, fmt.Errorf("read the sub-issues recorded for %s: %w",
+			factory.Ref(s.run.Letter, s.run.Number), err)
+	}
+	leftOpen := subissueKeys(entries, s.run.TicketKey, func(d factory.SubissueData) bool {
+		return d.Action == factory.SubissueSkipped && d.LeftOpen
+	})
+	return progressFacts{doneLabel: s.subissueDoneLabel(), merged: merged, leftOpen: leftOpen}, nil
+}
+
+// progressOf is sub's progress, merged, skipped or todo. A sub-issue in another repo than the ticket's is never merged:
+// trailers name numbers only, and no tool labels it. A skip the tracker could not close counts while it shows open.
+func (s ToolSet) progressOf(sub factory.Ticket, facts progressFacts) string {
 	switch {
-	case s.inTicketRepo(sub.Key) && (slices.Contains(sub.Labels, doneLabel) || merged[keyNumber(sub.Key)]):
+	case s.inTicketRepo(sub.Key) && (slices.Contains(sub.Labels, facts.doneLabel) || facts.merged[keyNumber(sub.Key)]):
 		return progressMerged
-	case sub.State == factory.Done:
+	case sub.State == factory.Done || facts.leftOpen[strings.ToLower(sub.Key)]:
 		return progressSkipped
 	default:
 		return progressTodo
@@ -571,20 +617,19 @@ func callStartSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	number := keyNumber(sub.Key)
 	name := s.subTaskName(sub.Key)
-	merged, err := s.mergedSubtasks(ctx)
+	facts, err := s.readProgress(ctx)
 	if err != nil {
-		return refused(startSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
+		return refused(startSubissueName + " could not " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	doneLabel := s.subissueDoneLabel()
-	switch s.progressOf(sub, doneLabel, merged) {
+	switch s.progressOf(sub, facts) {
 	case progressMerged:
 		return ToolResult{Text: fmt.Sprintf("%s is already merged; nothing to build.", name)}, nil
 	case progressSkipped:
-		return refused(fmt.Sprintf("%s is skipped: it is closed without being merged, so it is not built.",
+		return refused(fmt.Sprintf("%s is skipped without being merged, so it is not built.",
 			name)), nil
 	}
 	// A tracker that cannot say what blocks a task must not stop it from being built.
-	blocking, blockerErr := s.stillBlocking(ctx, sub, subs, doneLabel, merged)
+	blocking, blockerErr := s.stillBlocking(ctx, sub, subs, facts)
 	if len(blocking) > 0 {
 		return refused(fmt.Sprintf("%s is blocked by %s: start it once each is merged or skipped.",
 			name, strings.Join(blocking, ", "))), nil
@@ -639,14 +684,13 @@ func (s ToolSet) needsSubIssuesDone(ctx context.Context) string {
 	if len(subs) == 0 {
 		return ""
 	}
-	merged, err := s.mergedSubtasks(ctx)
+	facts, err := s.readProgress(ctx)
 	if err != nil {
-		return refusal + "; could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)
+		return refusal + "; could not " + commandoutput.FirstLine(err.Error(), err)
 	}
-	doneLabel := s.subissueDoneLabel()
 	var todo, elsewhere []string
 	for _, sub := range subs {
-		if s.progressOf(sub, doneLabel, merged) != progressTodo {
+		if s.progressOf(sub, facts) != progressTodo {
 			continue
 		}
 		if !s.inTicketRepo(sub.Key) {
@@ -715,9 +759,9 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 	}
 	number := keyNumber(sub.Key)
 	ref := factory.Ref(s.run.Letter, s.run.Number)
-	merged, err := s.mergedSubtasks(ctx)
+	facts, err := s.readProgress(ctx)
 	if err != nil {
-		return refused(mergeSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
+		return refused(mergeSubissueName + " could not " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	spawn, problem, err := s.ownSpawn(ctx, in.Branch)
 	if err != nil {
@@ -727,8 +771,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", in.Branch,
 			spawn.Subissue, number, spawn.Subissue)), nil
 	}
-	doneLabel := s.subissueDoneLabel()
-	switch s.progressOf(sub, doneLabel, merged) {
+	doneLabel := facts.doneLabel
+	switch s.progressOf(sub, facts) {
 	case progressSkipped:
 		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", number)), nil
 	case progressMerged:
@@ -867,12 +911,22 @@ func (s ToolSet) ownSpawn(ctx context.Context, branch string) (factory.Spawn, st
 	return spawn, "", nil
 }
 
-// addDoneLabel adds label to sub, answering a sentence on why it could not, else "".
+// addDoneLabel adds label to sub, or on a tracker without labels sets sub done as completed, answering a sentence on
+// why it could not, else "". A workflow that offers no move to done leaves sub as it is, without a sentence.
 func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label string) string {
 	if s.engine.Labels == nil {
 		return ""
 	}
-	if err := s.engine.Labels.AddLabel(ctx, sub.Key, label); err != nil {
+	err := s.engine.Labels.AddLabel(ctx, sub.Key, label)
+	if errors.Is(err, ticket.ErrUnsupported) && s.engine.Tickets != nil {
+		err = s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+		if err != nil && !errors.Is(err, ticket.ErrNoFittingMove) {
+			return fmt.Sprintf(" %s could not be set done: %s", s.subTaskName(sub.Key),
+				commandoutput.FirstLine(err.Error(), err))
+		}
+		return ""
+	}
+	if err != nil {
 		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, keyNumber(sub.Key),
 			commandoutput.FirstLine(err.Error(), err))
 	}
@@ -880,14 +934,17 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 }
 
 func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.Ticket) error {
-	number := keyNumber(sub.Key)
 	at := s.engine.now()
-	entry, err := factory.NewEntry(factory.KindSubissue, s.subissueData(action, sub, at), at)
+	return s.addSubissueEntry(ctx, s.subissueData(action, sub, at), at)
+}
+
+func (s ToolSet) addSubissueEntry(ctx context.Context, data factory.SubissueData, at time.Time) error {
+	entry, err := factory.NewEntry(factory.KindSubissue, data, at)
 	if err == nil {
 		err = s.engine.addRunEntry(ctx, s.run.ID, factory.Ref(s.run.Letter, s.run.Number), entry, stationRunAgent(s.run))
 	}
 	if err != nil {
-		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", action, number, s.run.ID, err)
+		return fmt.Errorf("record %s sub-issue #%d of run %d: %w", data.Action, data.Number, s.run.ID, err)
 	}
 	return nil
 }
@@ -946,11 +1003,11 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
-	merged, err := s.mergedSubtasks(ctx)
+	facts, err := s.readProgress(ctx)
 	if err != nil {
-		return refused(skipSubissueName + " could not read the work item's branch: " + commandoutput.FirstLine(err.Error(), err)), nil
+		return refused(skipSubissueName + " could not " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
-	switch s.progressOf(sub, s.subissueDoneLabel(), merged) {
+	switch s.progressOf(sub, facts) {
 	case progressMerged:
 		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", number)), nil
 	case progressSkipped:
@@ -964,12 +1021,21 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
-	if err := s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}); err != nil {
+	err = s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
+	leftOpen := errors.Is(err, ticket.ErrUnsupported) || errors.Is(err, ticket.ErrNoFittingMove)
+	if err != nil && !leftOpen {
 		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
 			commandoutput.FirstLine(err.Error(), err))), nil
 	}
-	if err := s.recordSubissue(ctx, factory.SubissueSkipped, sub); err != nil {
+	at := s.engine.now()
+	data := s.subissueData(factory.SubissueSkipped, sub, at)
+	data.LeftOpen = leftOpen
+	if err := s.addSubissueEntry(ctx, data, at); err != nil {
 		return ToolResult{}, err
+	}
+	if leftOpen {
+		return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it counts as skipped, but stays open in the "+
+			"tracker, whose workflow offers no way to close it.", number, tagEscaper.Replace(sub.Title))}, nil
 	}
 	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", number,
 		tagEscaper.Replace(sub.Title))}, nil
