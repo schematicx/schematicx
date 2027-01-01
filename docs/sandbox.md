@@ -94,6 +94,9 @@ as they leave the sandbox. But it can use the key, since any request it sends to
 GitHub whatever the key allows. Give the key only the repositories and permissions the factory needs. Two sandboxes,
 one with the keys for Schematicx and one for the agents, are planned in #811.
 
+A station's `tools` decide which of Claude Code's tools its agent has, but a station with `Bash` can run any command,
+so its agent can do anything the sandbox allows.
+
 ## With another tool
 
 Another sandbox, such as a container or a virtual machine of your own, works as well when it provides:

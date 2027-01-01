@@ -12,9 +12,12 @@ import (
 
 // ClaudeArgs is the argv of `claude -p`, reading its prompt from stdin, streaming JSON, allowed only tools, with the MCP
 // config file at mcpConfig as its only MCP servers, on model unless that is "". It resumes session when that is not "".
+// The built-in tools named in tools (those not starting with mcp__, patterns such as Bash(git:*) cut to their name) go
+// in --tools as well, so no other built-in tool exists for the agent, whatever the user's Claude Code settings allow.
 func ClaudeArgs(tools []string, mcpConfig, model, session string) []string {
 	args := []string{
-		"-p", "--output-format", "stream-json", "--verbose", "--allowedTools", strings.Join(tools, ","),
+		"-p", "--output-format", "stream-json", "--verbose",
+		"--tools", strings.Join(builtInTools(tools), ","), "--allowedTools", strings.Join(tools, ","),
 		"--mcp-config", mcpConfig, "--strict-mcp-config",
 	}
 	if model != "" {
@@ -24,6 +27,20 @@ func ClaudeArgs(tools []string, mcpConfig, model, session string) []string {
 		args = append(args, "--resume", session)
 	}
 	return args
+}
+
+func builtInTools(tools []string) []string {
+	var names []string
+	for _, tool := range tools {
+		if strings.HasPrefix(tool, "mcp__") {
+			continue
+		}
+		name, _, _ := strings.Cut(tool, "(")
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // CodexArgs is the argv of `codex exec`, reading its prompt from stdin, read-only, with the run's MCP endpoint at mcpURL
