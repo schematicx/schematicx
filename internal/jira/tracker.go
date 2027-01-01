@@ -44,6 +44,15 @@ type Tracker struct {
 	site string
 	// statuses is, per project key and station, the name of the status SetState moves a ticket to.
 	statuses map[string]map[string]string
+	// subTaskStatuses is, per project key, the names of the statuses SetState moves a sub-task to.
+	subTaskStatuses map[string]SubTaskStatuses
+}
+
+// SubTaskStatuses is the names, as Jira shows them, of the statuses a project's sub-tasks go to: Done when their part
+// is merged and Dropped when it is skipped. A status not named moves no sub-task.
+type SubTaskStatuses struct {
+	Done    string
+	Dropped string
 }
 
 // NewTracker is the Tracker reading the issues of site (https://example.atlassian.net) through api. It moves no issue
@@ -56,6 +65,13 @@ func NewTracker(api API, site string) Tracker {
 // station its work item arrives at, end for merged work.
 func (tr Tracker) WithStatuses(statuses map[string]map[string]string) Tracker {
 	tr.statuses = statuses
+	return tr
+}
+
+// WithSubTaskStatuses is tr moving, in SetState, a sub-task of each project key of statuses to the status named there
+// for how its part ended.
+func (tr Tracker) WithSubTaskStatuses(statuses map[string]SubTaskStatuses) Tracker {
+	tr.subTaskStatuses = statuses
 	return tr
 }
 
@@ -180,34 +196,27 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 	return adders
 }
 
-// SetState moves the issue with key (ABC-12) to the status its project names, in WithStatuses, for the station
-// change brings its work item to: change.To for an in-progress change, and ticket.EndStation for a done one made as
-// ticket.Completed, a merge; at end in progress, and done otherwise, it is not moved. Without a status named nothing is
-// written. An issue in Jira's done category, or already in the status, is left as it is. Otherwise it takes the move
-// to that status that asks for no field; a move Jira refuses with a 400, as a workflow's validator may, is followed by
-// the next such one. When none is offered or left, it answers a *ticket.NoFittingMoveError. A sub-task is moved by the
-// category of change.State instead (setSubTaskState). Labels stay as people set them, so change.Trigger is not taken
-// off.
+// SetState moves the issue with key (ABC-12) to the status its project names for change. For a parent, named in
+// WithStatuses, that is the status of the station change brings its work item to: change.To for an in-progress change,
+// and ticket.EndStation for a done one made as ticket.Completed, a merge; at end in progress, and done otherwise, it is
+// not moved. For a change.SubTask, named in WithSubTaskStatuses, it is Done for ticket.Completed and Dropped for
+// ticket.NotPlanned. Without a status named Jira is not called. An issue in Jira's done category, or already in the
+// status, is left as it is. Otherwise it takes the move to that status that asks for no field; a move Jira refuses with
+// a 400, as a workflow's validator may, is followed by the next such one. When none is offered or left, it answers a
+// *ticket.NoFittingMoveError. Labels stay as people set them, so change.Trigger is not taken off.
 func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
-	issue, err := tr.api.GetIssue(ctx, key)
-	if err != nil {
-		return err
-	}
-	if isSubTask(issue) {
-		return tr.setSubTaskState(ctx, key, change)
-	}
-	project := projectOf(key)
-	wanted := tr.statuses[project][arrivedAt(change)]
+	wanted := tr.wanted(projectOf(key), change)
 	if wanted == "" {
 		return nil
 	}
 	refused := map[string]bool{}
 	var refusal error
 	// Read again after a refusal: someone may have moved the issue meanwhile.
-	for ; ; issue, err = tr.api.GetIssue(ctx, key) {
+	for {
+		issue, err := tr.api.GetIssue(ctx, key)
 		if err != nil {
 			return err
 		}
@@ -239,6 +248,23 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	}
 }
 
+// wanted is the name of the status project names for change, "" for none.
+func (tr Tracker) wanted(project string, change ticket.StateChange) string {
+	if !change.SubTask {
+		return tr.statuses[project][arrivedAt(change)]
+	}
+	if change.State != factory.Done {
+		return ""
+	}
+	switch change.Reason {
+	case ticket.Completed:
+		return tr.subTaskStatuses[project].Done
+	case ticket.NotPlanned:
+		return tr.subTaskStatuses[project].Dropped
+	}
+	return ""
+}
+
 // arrivedAt is the station whose status change sets a ticket to, "" for none.
 func arrivedAt(change ticket.StateChange) string {
 	switch {
@@ -249,93 +275,6 @@ func arrivedAt(change ticket.StateChange) string {
 	}
 	return ""
 }
-
-// setSubTaskState moves the sub-task with key by a transition its workflow offers to a status of change.State's
-// category that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as
-// Won't Do, or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else the first, for other
-// Done changes one not named so if there is any, and with change.NoCancelledStatus never one named so. A sub-task
-// already in that category or one further along is left as it is. A move Jira refuses with a 400 is followed by the
-// next fitting one; when none fits or is left, it answers an error wrapping ticket.ErrNoFittingMove.
-func (tr Tracker) setSubTaskState(ctx context.Context, key string, change ticket.StateChange) error {
-	wanted, ok := stateOrder[change.State]
-	if !ok {
-		return fmt.Errorf("set the state of %s in Jira: %q is no state", key, change.State)
-	}
-	category := categoryKeys[change.State]
-	refused := map[string]bool{}
-	var refusal error
-	for {
-		issue, err := tr.api.GetIssue(ctx, key)
-		if err != nil {
-			return err
-		}
-		status := issue.Fields.Status
-		if stateOrder[state(status.StatusCategory.Key)] >= wanted {
-			return nil
-		}
-		transitions, err := tr.api.Transitions(ctx, key)
-		if err != nil {
-			return err
-		}
-		fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
-			return t.To.StatusCategory.Key != category || t.NeedsField || refused[t.ID] ||
-				change.NoCancelledStatus && isCancelled(t.To)
-		})
-		if len(fitting) == 0 {
-			return errors.Join(fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
-				ticket.ErrNoFittingMove), refusal)
-		}
-		move := preferredMove(fitting, change)
-		err = tr.api.Transition(ctx, key, move.ID)
-		if answer := (*StatusError)(nil); !errors.As(err, &answer) || answer.Code != http.StatusBadRequest {
-			return err
-		}
-		refused[move.ID] = true
-		refusal = errors.Join(refusal, fmt.Errorf("move %s to %s: %w", key, move.To.Name, err))
-	}
-}
-
-// preferredMove is the first of fitting to a status named as change is usually named, else the first of fitting, which
-// for a change not made as ticket.NotPlanned is one to a status not named for dropped work if there is any.
-func preferredMove(fitting []Transition, change ticket.StateChange) Transition {
-	for _, name := range usualNames(change) {
-		if i := slices.IndexFunc(fitting, func(t Transition) bool { return strings.EqualFold(t.To.Name, name) }); i >= 0 {
-			return fitting[i]
-		}
-	}
-	if change.Reason != ticket.NotPlanned {
-		if i := slices.IndexFunc(fitting, func(t Transition) bool { return !isCancelled(t.To) }); i >= 0 {
-			return fitting[i]
-		}
-	}
-	return fitting[0]
-}
-
-// cancelledNames is the names, most fitting first, Jira's own workflows give the status of dropped work.
-var cancelledNames = []string{"Won't Do", "Cancelled", "Canceled"}
-
-func isCancelled(status Status) bool {
-	return slices.ContainsFunc(cancelledNames, func(name string) bool { return strings.EqualFold(status.Name, name) })
-}
-
-// usualNames is the names, most fitting first, Jira's own workflows give the status change sets a ticket to.
-func usualNames(change ticket.StateChange) []string {
-	switch {
-	case change.State == factory.InProgress:
-		return []string{"In Progress"}
-	case change.State == factory.Done && change.Reason == ticket.NotPlanned:
-		return cancelledNames
-	case change.State == factory.Done:
-		return []string{"Done"}
-	}
-	return nil
-}
-
-// stateOrder ranks the states in the order a ticket goes through them.
-var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, factory.Done: 2}
-
-// categoryKeys is the key of the Jira status category of each state.
-var categoryKeys = map[factory.State]string{factory.ToDo: "new", factory.InProgress: "indeterminate", factory.Done: "done"}
 
 // Newest answers "": CreateSubTask looks for a lost sub-task only among the parent's own, which needs no bound.
 func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {

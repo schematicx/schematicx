@@ -96,6 +96,16 @@ type JiraProject struct {
 	// Statuses is, per station key, the name of the status, as Jira shows it, a ticket goes to when its work item
 	// arrives at that station; end counts only once the work was merged. A station not in it moves no ticket.
 	Statuses map[string]string `yaml:"statuses,omitempty"`
+	// SubtaskStatuses names the statuses a sub-task goes to when its part is merged or skipped; a sub-task whose status
+	// is not named stays where it is.
+	SubtaskStatuses SubtaskStatuses `yaml:"subtask_statuses,omitempty"`
+}
+
+// SubtaskStatuses is the names, as Jira shows them, of the statuses a project's sub-tasks go to.
+type SubtaskStatuses struct {
+	// Done is the status of a sub-task whose part was merged, and Dropped of one whose part was skipped.
+	Done    string `yaml:"done,omitempty"`
+	Dropped string `yaml:"dropped,omitempty"`
 }
 
 // PersonName is the name requires gives the person, so no identity or outside reviewer may take it.
@@ -377,7 +387,13 @@ func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
 		if err != nil {
 			return nil, err
 		}
-		j.Projects = append(j.Projects, JiraProject{Key: p.Key, Repo: p.Repo, Statuses: statuses})
+		subtaskStatuses, err := jiraSubtaskStatuses(p)
+		if err != nil {
+			return nil, err
+		}
+		j.Projects = append(j.Projects, JiraProject{
+			Key: p.Key, Repo: p.Repo, Statuses: statuses, SubtaskStatuses: subtaskStatuses,
+		})
 	}
 	if len(j.Projects) == 0 {
 		return nil, errors.New("jira names no project; list each project's key and the repo its work is done in")
@@ -404,9 +420,10 @@ func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
 
 // fileJiraProject is JiraProject as decoded from the file, keeping statuses raw so a wrong one names its project.
 type fileJiraProject struct {
-	Key      string    `yaml:"key"`
-	Repo     string    `yaml:"repo"`
-	Statuses yaml.Node `yaml:"statuses"`
+	Key             string    `yaml:"key"`
+	Repo            string    `yaml:"repo"`
+	Statuses        yaml.Node `yaml:"statuses"`
+	SubtaskStatuses yaml.Node `yaml:"subtask_statuses"`
 }
 
 // jiraStatuses is p's statuses, refusing any that is not a mapping of station keys to status names.
@@ -427,6 +444,31 @@ func jiraStatuses(p fileJiraProject) (map[string]string, error) {
 		}
 	}
 	return statuses, nil
+}
+
+// jiraSubtaskStatuses is p's subtask_statuses, refusing a key other than done and dropped and an empty status name.
+func jiraSubtaskStatuses(p fileJiraProject) (SubtaskStatuses, error) {
+	if p.SubtaskStatuses.Kind == 0 {
+		return SubtaskStatuses{}, nil
+	}
+	if p.SubtaskStatuses.Kind != yaml.MappingNode {
+		return SubtaskStatuses{}, fmt.Errorf("jira's project %s: subtask_statuses is not a mapping of done and dropped "+
+			"to status names", p.Key)
+	}
+	var named map[string]string
+	if err := p.SubtaskStatuses.Decode(&named); err != nil {
+		return SubtaskStatuses{}, fmt.Errorf("jira's project %s: subtask_statuses: %w", p.Key, err)
+	}
+	for _, key := range slices.Sorted(maps.Keys(named)) {
+		if key != "done" && key != "dropped" {
+			return SubtaskStatuses{}, fmt.Errorf("jira's project %s: subtask_statuses has %q; only done and dropped "+
+				"are read", p.Key, key)
+		}
+		if strings.TrimSpace(named[key]) == "" {
+			return SubtaskStatuses{}, fmt.Errorf("jira's project %s: subtask_statuses names no status for %s", p.Key, key)
+		}
+	}
+	return SubtaskStatuses{Done: named["done"], Dropped: named["dropped"]}, nil
 }
 
 // checkJiraAccessIsItsOwn refuses an MCP server naming the variable of the Jira access, which only the gateway reads.
