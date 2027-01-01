@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"testing"
@@ -972,5 +973,40 @@ func TestHTTP_HidesTheRestOfATokenThatTheCutOfALongToolErrorFallsInside(t *testi
 	}
 	if want := mcpclient.Hidden + strings.Repeat("z", padding); serverErr.Detail != want {
 		t.Errorf("detail starts with %q, want %q", serverErr.Detail[:20], want[:20])
+	}
+}
+
+func TestHTTP_ClosingAnotherClientKeepsThisClientsConnectionOpen(t *testing.T) {
+	// Given two clients connected to servers reached by URL, each having sent a request
+	first := connect(t, discard(), startHTTPServer(t, &httpServer{}, "echo"))
+	second := connect(t, discard(), startHTTPServer(t, &httpServer{}, "echo"))
+	if _, err := second.Tools(t.Context()); err != nil {
+		t.Fatalf("tools: %v", err)
+	}
+
+	// When the first client closes and the second calls a tool
+	if err := first.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	var mu sync.Mutex
+	newConns := 0
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !info.Reused {
+				newConns++
+			}
+		},
+	})
+	if _, err := second.Call(ctx, "remote", "echo", json.RawMessage(`{"text":"hello"}`)); err != nil {
+		t.Fatalf("call: %v", err)
+	}
+
+	// Then the call went over the second client's open connection, which the first one's close left alone
+	mu.Lock()
+	defer mu.Unlock()
+	if newConns != 0 {
+		t.Errorf("new connections = %d, want 0", newConns)
 	}
 }
