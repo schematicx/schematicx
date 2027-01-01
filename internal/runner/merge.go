@@ -39,7 +39,8 @@ type MergeResult struct {
 // MergeSpawn commits what the spawned run left uncommitted in its worktree, when it is still there, onto its branch and
 // removes that worktree, makes the branch from origin's when the clone has none, then merges the branch into the
 // checkout IntoRunID names without fast-forward, the merge commit carrying the trailer Subtask: #<n>. A merge that fails
-// is aborted, leaving the worktree's HEAD and status as they were. The git calls hold the clone's lock, as they move refs of the clone.
+// is aborted, leaving the worktree's HEAD and status as they were. Both commits are made as factory.CommitName and
+// factory.CommitEmail where git's settings name nobody, without changing them. The git calls hold the clone's lock, as they move refs of the clone.
 func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeResult, err error) {
 	clone, ok := f.ClonePath(req.Repo)
 	if !ok {
@@ -58,8 +59,13 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 	if err := setAll(ctx, clone, stale(ctx, clone, cloneSettings(ctx, c, clone))); err != nil {
 		return MergeResult{}, err
 	}
-	if err := f.needIdentity(ctx, req.Repo, clone); err != nil {
+	missing, err := missingIdentity(ctx, clone, nil)
+	if err != nil {
 		return MergeResult{}, err
+	}
+	var identity []string
+	for _, key := range missing {
+		identity = append(identity, "-c", key[0]+"="+key[1])
 	}
 	trailer := fmt.Sprintf("Subtask: #%d", req.Number)
 	if _, err := os.Stat(spawnWorktree); err == nil {
@@ -72,7 +78,8 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 			msg := fmt.Sprintf("Commit the work left uncommitted for #%d", req.Number)
-			if out, err := worktree.Git(ctx, spawnWorktree, "commit", "--quiet", "-m", msg, "-m", trailer); err != nil {
+			if out, err := worktree.Git(ctx, spawnWorktree, append(identity, "commit", "--quiet", "-m", msg, "-m",
+				trailer)...); err != nil {
 				return MergeResult{}, errors.New(commandoutput.FirstLine(out, err))
 			}
 		}
@@ -92,8 +99,8 @@ func (f *Folders) MergeSpawn(ctx context.Context, req MergeRequest) (res MergeRe
 		return MergeResult{}, errors.New(commandoutput.FirstLine(before, err))
 	}
 	msg := fmt.Sprintf("Merge #%d: %s", req.Number, strings.TrimSpace(req.Title))
-	out, err := worktree.Git(ctx, worktreeDir, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer,
-		"refs/heads/"+req.Branch)
+	out, err := worktree.Git(ctx, worktreeDir, append(identity, "merge", "--no-ff", "--no-edit", "-m", msg, "-m", trailer,
+		"refs/heads/"+req.Branch)...)
 	if err != nil {
 		return MergeResult{Conflict: abortMerge(ctx, worktreeDir, before, out)}, nil
 	}

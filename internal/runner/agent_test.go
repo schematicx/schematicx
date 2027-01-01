@@ -309,3 +309,77 @@ func TestAgentsStart_SaysClaudeIsNotOnPathWhenNoneIsConfiguredOrFound(t *testing
 		t.Errorf("StartFailure = %q, want %q", end.StartFailure, want)
 	}
 }
+
+func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *testing.T) {
+	tests := []struct {
+		name   string
+		global string
+		// env are variables set in the runner's own environment.
+		env  map[string]string
+		want string
+	}{
+		{
+			name: "no identity anywhere",
+			want: "Schematicx <schematicx@example.com> Schematicx <schematicx@example.com>",
+		},
+		{
+			name:   "a global identity",
+			global: "[user]\n\tname = Global Person\n\temail = global@example.com\n",
+			want:   "Global Person <global@example.com> Global Person <global@example.com>",
+		},
+		{
+			name:   "only a global name",
+			global: "[user]\n\tname = Global Person\n",
+			want:   "Global Person <schematicx@example.com> Global Person <schematicx@example.com>",
+		},
+		{
+			name: "an author name in the runner's environment",
+			env:  map[string]string{"GIT_AUTHOR_NAME": "Env Person"},
+			want: "Env Person <schematicx@example.com> Schematicx <schematicx@example.com>",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given no system git settings, the case's global settings and environment, a worktree that is a git repo
+			// naming nobody, and a claude that commits in it
+			global := filepath.Join(t.TempDir(), "global.gitconfig")
+			if err := os.WriteFile(global, []byte(tt.global), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG_GLOBAL", global)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			agents := newAgents(t)
+			dir := agents.Folders.Path("G-1", 0)
+			gitIn(t, dir, []string{"init", "--quiet"})
+			program := filepath.Join(t.TempDir(), "claude")
+			script := "#!/bin/sh\ngit commit --quiet --allow-empty -m work || exit 1\ncat <<'EOF'\n" + claudeLines + "EOF\n"
+			if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agents.ClaudeCommand = program
+			ownConfig := filepath.Join(dir, ".git", "config")
+			before := readRecord(t, filepath.Dir(ownConfig), "config") + readRecord(t, filepath.Dir(global), "global.gitconfig")
+
+			// When a claude turn starts in the worktree
+			_, end := runTurn(t, agents, runner.TurnRequest{
+				RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.",
+				MCPURL: "http://127.0.0.1:1/mcp/tok", TimeLimit: time.Minute,
+			})
+
+			// Then its commit has the identity git names, else Schematicx, and no git setting changed
+			if end.StartFailure != "" {
+				t.Fatalf("StartFailure = %q", end.StartFailure)
+			}
+			if got := gitIn(t, dir, []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"}); got != tt.want {
+				t.Errorf("author and committer = %q, want %q", got, tt.want)
+			}
+			after := readRecord(t, filepath.Dir(ownConfig), "config") + readRecord(t, filepath.Dir(global), "global.gitconfig")
+			if after != before {
+				t.Errorf("git settings changed from %q to %q", before, after)
+			}
+		})
+	}
+}

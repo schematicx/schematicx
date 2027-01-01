@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/agentcli"
@@ -167,7 +168,7 @@ func (a *Agents) Start(ctx context.Context, req TurnRequest) *Turn {
 	}
 	run, err := a.turn(ctx, program, req)
 	if err != nil {
-		t.finish(TurnEnd{StartFailure: fmt.Sprintf("Could not write the MCP config: %v", err)})
+		t.finish(TurnEnd{StartFailure: fmt.Sprintf("Could not start the turn: %v", err)})
 		return t
 	}
 	go func() {
@@ -197,29 +198,55 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		t.Env = append(a.env(req, origin, "OPENAI_API_KEY", "TMPDIR"), "TMPDIR="+tmp)
+		env, err := a.env(ctx, req, dir, origin, "OPENAI_API_KEY", "TMPDIR")
+		if err != nil {
+			return agentcli.Turn{}, err
+		}
+		t.Env = slices.Concat(env, []string{"TMPDIR=" + tmp})
 		t.Args = agentcli.CodexArgs(req.MCPURL, req.TimeLimit, req.Model, req.Session)
 		return t, nil
 	}
 	mcpConfig, err := mcpConfig(req.MCPURL)
 	if err != nil {
+		return agentcli.Turn{}, fmt.Errorf("write the MCP config: %w", err)
+	}
+	env, err := a.env(ctx, req, dir, origin, "TMPDIR")
+	if err != nil {
 		return agentcli.Turn{}, err
 	}
 	// claude's own MCP call timeout would otherwise end a long tool call before the run's time limit does.
-	t.Env = append(a.env(req, origin, "TMPDIR"), fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()),
-		"TMPDIR="+tmp)
+	t.Env = slices.Concat(env, []string{
+		fmt.Sprintf("MCP_TOOL_TIMEOUT=%d", req.TimeLimit.Milliseconds()),
+		"TMPDIR=" + tmp,
+	})
 	t.Args = agentcli.ClaudeArgs(req.AllowedTools, mcpConfig, req.Model, req.Session)
 	return t, nil
 }
 
-// env is the agent's program's environment without hidden and the hidden variables, and with req's key for git's
-// requests to origin.
-func (a *Agents) env(req TurnRequest, origin string, hidden ...string) []string {
+// env is the agent's program's environment without hidden and the hidden variables, with req's key for git's
+// requests to origin, and with factory.CommitName and factory.CommitEmail as the author and committer of git's commits
+// in dir for what its settings there name nobody for, unless the environment already names them.
+func (a *Agents) env(ctx context.Context, req TurnRequest, dir, origin string, hidden ...string) ([]string, error) {
 	env := agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(hidden...), a.HiddenEnvs...)...)
-	if req.Authorization == "" {
-		return env
+	if req.Authorization != "" {
+		env = worktree.KeyEnv(env, origin, req.Authorization)
 	}
-	return worktree.KeyEnv(env, origin, req.Authorization)
+	missing, err := missingIdentity(ctx, dir, env)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range missing {
+		variables := []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}
+		if key[0] == "user.email" {
+			variables = []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"}
+		}
+		for _, name := range variables {
+			if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") }) {
+				env = append(env, name+"="+key[1])
+			}
+		}
+	}
+	return env, nil
 }
 
 // alsoHidden are names and the CurrentHiddenEnvs of now, the variables an agent's program misses besides HiddenEnvs.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/gitremote"
 )
@@ -213,7 +214,7 @@ func (e *Editor) openEditPullRequest(
 		paths...)...); err != nil {
 		return fail(err)
 	}
-	if _, err := gitOut(ctx, worktree, "-c", "user.name=Schematicx", "-c", "user.email=schematicx@example.com",
+	if _, err := gitOut(ctx, worktree, "-c", "user.name="+factory.CommitName, "-c", "user.email="+factory.CommitEmail,
 		"commit", "--quiet", "-m", "Edit the "+key+" factory"); err != nil {
 		return fail(err)
 	}

@@ -678,3 +678,49 @@ func TestSpawn_FailsTheSpawnAtTheTimeLimitWhenItCameWhileItsFolderWasBeingPrepar
 		t.Errorf("runs = %+v, want build and a review failed with %q", runs, want)
 	}
 }
+
+func TestRetry_GoesOnFromTheCommitAFirstRunMadeAsSchematicxWhenGitNamesNobody(t *testing.T) {
+	// Given no global or system git settings, an old clone that names nobody to commit as, and a claude whose first
+	// turn commits on the work item's branch and fails, and whose next notes the commit it starts on and finishes
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	f := newFixture(t, "")
+	dir := t.TempDir()
+	first, seen := filepath.Join(dir, "first"), filepath.Join(dir, "seen")
+	fakeClaudeScript(t, f.engine, "if [ ! -e '"+first+"' ]; then\ntouch '"+first+"'\n"+
+		"git commit --quiet --allow-empty -m 'first run' || exit 2\nexit 1\nfi\n"+
+		"git rev-parse HEAD > '"+seen+"'\nfinish_ok\ncat '"+testdataPath(t, "success.jsonl")+"'")
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first RunOnce: %v", err)
+	}
+	f.engine.WaitForCleanups()
+	failed := detail(t, f.store)
+	commit := strings.TrimSpace(gitIn(t, f.clone, "rev-parse", "refs/heads/"+branch))
+
+	// When G-1 is retried and run once more
+	if err := f.engine.Retry(t.Context(), "G", 1, "", nil); err != nil {
+		t.Fatalf("Retry: %v", err)
+	}
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second RunOnce: %v", err)
+	}
+
+	// Then the first run failed with a commit by Schematicx on the branch, and the retry started on it and ended done
+	if failed.Run.Status != factory.RunFailed {
+		t.Errorf("first run = %+v, want failed", failed.Run)
+	}
+	if got := strings.TrimSpace(gitIn(t, f.clone, "log", "-1", "--format=%s: %an <%ae> %cn <%ce>", commit)); got !=
+		"first run: Schematicx <schematicx@example.com> Schematicx <schematicx@example.com>" {
+		t.Errorf("branch's commit = %q, want the first run's by Schematicx", got)
+	}
+	data, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatalf("read the commit the retry saw: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); got != commit {
+		t.Errorf("retry started on %s, want the first run's commit %s", got, commit)
+	}
+	if d := detail(t, f.store); d.Run.ID == failed.Run.ID || d.Run.Status != factory.RunDone {
+		t.Errorf("latest run = %+v, want a new done run", d.Run)
+	}
+}
