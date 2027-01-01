@@ -19,11 +19,10 @@ const MARKS: Record<string, string> = {
 /** A tracker's mark: GitHub, Jira or Linear; none for another tracker. */
 function TrackerMark({ tracker, size = 12 }: { tracker: string; size?: number }) {
   if (tracker === "github") return <GitHubMark size={size} />;
-  const d = MARKS[tracker];
-  if (d === undefined) return null;
+  if (!Object.hasOwn(MARKS, tracker)) return null;
   return (
     <svg data-testid={`${tracker}-mark`} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d={d} />
+      <path d={MARKS[tracker]} />
     </svg>
   );
 }

@@ -409,7 +409,7 @@ const OLD_WORLD_PAGES = ["issues", "inbox", "prs", "activity"];
  * Activity link, and the page builds a new server on every hashchange unless sameServer holds, so the click gets it.
  * The old world's `scenes` vary it there as the old page's do: `agents` puts #118's second Review agent to work, and
  * `prs-only` keeps only #140's and #118's of core's PRs, and `spawns-back` gives #12 Review spawns, one of them still out.
- * `one-floor` lists only core, so the building has a single floor.
+ * `one-floor` lists only core, so the building has a single floor, and `linear-failed` puts the Linear C-135 in the Inbox.
  * With `overviewWorld` "old", `#overview` answers the old world too: the building and each floor's map of its floors
  * (oldFactoryAnswers), so their rows and chips open the old world's work items. The old world's states ask for it.
  * So does a work item page, where one of Go's sample work items (`#work-item/w-13`) still answers from Go's sample.

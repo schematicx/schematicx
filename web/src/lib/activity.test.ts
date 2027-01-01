@@ -879,6 +879,30 @@ describe("useActivity", () => {
     expect(result.current.events).toEqual([shown]);
   });
 
+  it.each([
+    { malformed: "null", ticket: null },
+    { malformed: "a string", ticket: "LS-412" },
+    { malformed: "without a tracker", ticket: { key: "LS-412", url: "https://example.atlassian.net/browse/LS-412" } },
+    { malformed: "without a key", ticket: { tracker: "jira", url: "https://example.atlassian.net/browse/LS-412" } },
+    { malformed: "without a url", ticket: { tracker: "jira", key: "LS-412" } },
+  ])("Given a loaded history When a reload answers an event whose ticket is $malformed Then the hook keeps the history", async ({ ticket }) => {
+    // Given
+    const shown = event(at(23, 14), { workItem: "C-1" });
+    const wire = { at: "2026-11-23T14:32:00Z", kind: "moved", workItem: "C-39", factory: "core", repo: "o/r", title: "Snap guides", text: "moved from build to review" };
+    let calls = 0;
+    const api = createApi(() => Promise.resolve(calls++ === 0 ? answer([shown]) : json({ events: [{ ...wire, ticket }], more: false })));
+    const { result } = renderHook(() => useActivity(true, api));
+    await waitFor(() => expect(result.current.events).toEqual([shown]));
+
+    // When
+    act(() => result.current.reload());
+    await waitFor(() => expect(calls).toBe(2));
+    await settle();
+
+    // Then
+    expect(result.current.events).toEqual([shown]);
+  });
+
   it("Given a first answer with one event and an offline reload When reloaded Then the hook keeps the event", async () => {
     // Given
     const shown = event(at(23, 14), { workItem: "C-1" });

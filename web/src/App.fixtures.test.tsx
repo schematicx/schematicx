@@ -797,6 +797,19 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
   expect(screen.queryByTestId("inbox-row-C-118")).toBeNull();
 });
 
+test("Given the linear-failed scene When the inbox opens Then the row of C-135 shows Linear's mark with ENG-212", async () => {
+  // Given
+  window.location.hash = "#inbox";
+
+  // When
+  render(<App api={fakeApi(parseRoute("#inbox"), ["linear-failed"])} />);
+
+  // Then
+  const row = await screen.findByTestId("inbox-row-C-135");
+  const mark = row.parentElement!.querySelector('.row-links [data-testid="linear-mark"]');
+  expect(mark?.closest(".tracker-link")?.textContent).toBe("ENG-212");
+});
+
 test("Given the fixtures' inbox route When the row of C-39 is clicked Then the hash names its work item with the way back to Work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
@@ -960,7 +973,7 @@ test("Given the fixtures' C-39 from Jira ticket LS-412 When its page opens Then 
 
   // Then
   const source = await screen.findByTestId("ticket-source");
-  expect(source.textContent).toMatch(/^LS-412 · Jira/);
+  expect(source.textContent).toBe("LS-412 · Jira");
   const mark = document.querySelector('.ticket-links [data-testid="jira-mark"]');
   expect(mark?.closest(".tracker-link")?.textContent).toBe("LS-412");
   const issues = screen.getByRole("region", { name: "Issues" });
@@ -977,7 +990,7 @@ test("Given the fixtures' C-135 from Linear issue ENG-212 When its page opens Th
 
   // Then
   const source = await screen.findByTestId("ticket-source");
-  expect(source.textContent).toMatch(/^ENG-212 · Linear/);
+  expect(source.textContent).toBe("ENG-212 · Linear");
   const mark = document.querySelector('.ticket-links [data-testid="linear-mark"]');
   expect(mark?.closest(".tracker-link")?.textContent).toBe("ENG-212");
 });

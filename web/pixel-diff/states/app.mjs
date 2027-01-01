@@ -369,6 +369,8 @@ const states = [
     steps: [{ goto: "#work-item/127" }],
   },
   { name: "inbox", route: "#inbox", expect: "page-inbox", steps: [{ click: "inboxTile" }] },
+  // C-135 failed, so the Inbox shows Linear's mark and ENG-212.
+  { name: "inbox-linear", scene: ["linear-failed"], route: "#inbox", expect: "inbox-row-C-135", steps: [{ click: "inboxTile" }] },
   { name: "inbox-ask-menu", route: "#inbox/ask-menu", expect: "page-inbox", steps: [{ click: "inboxTile" }, { click: "inboxAskButton" }] },
   {
     name: "inbox-ask-merge",

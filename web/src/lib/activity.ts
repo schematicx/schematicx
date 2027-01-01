@@ -343,12 +343,23 @@ export function activityHash(route: ActivityRoute): string {
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
+function isTicketWire(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const wire: Record<string, unknown> = { ...value };
+  return [wire['tracker'], wire['key'], wire['url']].every(isString);
+}
+
 function isActivityEventWire(value: unknown): value is ActivityEventWire {
   if (typeof value !== "object" || value === null) return false;
   const wire: Record<string, unknown> = { ...value };
   const texts = [wire['at'], wire['kind'], wire['workItem'], wire['factory'], wire['repo'], wire['title'], wire['text']];
   const number = wire['issueNumber'];
-  return texts.every(isString) && !Number.isNaN(Date.parse(String(wire['at']))) && (number === undefined || typeof number === "number");
+  return (
+    texts.every(isString) &&
+    !Number.isNaN(Date.parse(String(wire['at']))) &&
+    (number === undefined || typeof number === "number") &&
+    (wire['ticket'] === undefined || isTicketWire(wire['ticket']))
+  );
 }
 
 /** A `GET /api/activity` event as the page reads it: `at` in epoch ms, the work item's ref as both its id and label. */

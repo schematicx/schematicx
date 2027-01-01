@@ -46,9 +46,9 @@ describe("TrackerLinks", () => {
     expect(container.querySelectorAll("svg")).toHaveLength(1);
   });
 
-  it("Given a youtrack link YT-7 When it renders Then it shows the key with no mark", () => {
+  it.each(["youtrack", "constructor"])("Given a link YT-7 of an unknown tracker named %s When it renders Then it shows the key with no mark", (tracker) => {
     // When
-    const { container } = render(<TrackerLinks links={[{ tracker: "youtrack", key: "YT-7", url: "https://youtrack.example/issue/YT-7" }]} />);
+    const { container } = render(<TrackerLinks links={[{ tracker, key: "YT-7", url: "https://youtrack.example/issue/YT-7" }]} />);
 
     // Then
     expect(screen.getByRole("link").textContent).toBe("YT-7");
