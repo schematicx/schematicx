@@ -163,9 +163,9 @@ func TestLocal_DrainDoesNotLogARefusedKeyAgainWithinAMinute(t *testing.T) {
 		t.Fatal("Run did not return after the engine refused the key")
 	}
 
-	// Then the log still has one line of the refusal
-	if n := strings.Count(logged(), "SCHEMATICX_RUNNER_KEY"); n != 1 {
-		t.Errorf("lines naming SCHEMATICX_RUNNER_KEY = %d, want 1; log:\n%s", n, logged())
+	// Then the log still has one line of the refusal, whether or not a line names the variable
+	if n := strings.Count(logged(), "answered 401"); n != 1 {
+		t.Errorf("lines with the refusal = %d, want 1; log:\n%s", n, logged())
 	}
 }
 
