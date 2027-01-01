@@ -77,6 +77,10 @@ when it took the job, and sends its end with `TimedOut` set once the engine answ
 
 The held reports are for memory and size only: a runner that starts again clears them and does not resume its turns.
 
+When the engine refuses the runner's key (a 401 answer) while the runner is not stopping, the runner goes on trying, as
+the engine may be started again with its key. It logs the refusal once, naming `SCHEMATICX_RUNNER_KEY`, and then at
+most once a minute while the refusal lasts, instead of a line for each failed take, announcement and extension.
+
 ## What the agents do not get
 
 Neither the gateway's address nor the runner's key reaches an agent's environment, arguments or MCP settings. The agents'
