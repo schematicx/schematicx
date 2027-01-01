@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -620,6 +622,36 @@ func TestHTTP_CloseDuringACallFailsTheCallSayingTheClientClosed(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the call did not return after close")
+	}
+}
+
+func TestHTTP_ClosingAClientLeavesAnotherClientsConnectionOpen(t *testing.T) {
+	// Given two clients connected to one server
+	var opened atomic.Int64
+	ts := httptest.NewUnstartedServer(&httpServer{})
+	ts.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	ts.Start()
+	t.Cleanup(ts.Close)
+	t.Setenv(testTokenEnv, testToken)
+	server := mcpclient.Server{Name: "remote", Tools: []string{"echo"}, URL: ts.URL + "/mcp", TokenEnv: testTokenEnv}
+	closing, staying := connect(t, discard(), server), connect(t, discard(), server)
+	before := opened.Load()
+
+	// When one is closed and the other lists its tools
+	if err := closing.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staying.Tools(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the other goes on over the connection it had
+	if after := opened.Load(); after != before {
+		t.Errorf("the server got %d new connections after the close, want none", after-before)
 	}
 }
 
