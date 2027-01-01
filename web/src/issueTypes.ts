@@ -86,10 +86,13 @@ export interface SubIssueLink {
   title: string;
   url: string;
   done: boolean;
+  /** A Jira or Linear sub-task's key (`LS-413`), shown in place of `#<number>`; absent for a GitHub sub-issue. */
+  key?: string;
 }
 
 /** An external ticket a work item stands for: its tracker (`github`), its key there (`o/r#937`) and its URL, if known. */
 export interface WorkItemLink {
+  /** `github`, `jira` or `linear`; another tracker shows its key without a mark. */
   tracker: string;
   key: string;
   url: string | null;

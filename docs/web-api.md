@@ -401,7 +401,7 @@ RFC 3339 time` or `to is not an RFC 3339 time`, and a `from` after `to` answers 
 `GET /api/activity` answers what happened to work items across factories, newest first:
 
 ```
-{ "events": [{ at, kind, workItem, factory, repo, issueNumber?, title, text }], "more": bool }
+{ "events": [{ at, kind, workItem, factory, repo, issueNumber?, ticket?, title, text }], "more": bool }
 ```
 
 Events are derived from what Go stores, so no separate record can drift from it. A spawned agent's run gives only its
@@ -419,7 +419,9 @@ questions: its moves and failures go back to its spawner.
   once it has cleared.
 
 All are in UTC. `workItem` is the work item's reference (`G-12`), as `#work-item/<ref>` opens it, `factory` its
-factory's key and `issueNumber` its issue, left out for a scheduled work item.
+factory's key and `issueNumber` its GitHub issue, left out for a scheduled work item or one from another tracker.
+`ticket` is the work item's ticket in a tracker other than GitHub, in the shape of a work item's `ticket` (`tracker`,
+`key`, `url`), and left out otherwise.
 
 The answer holds at most the 500 newest events, ordered by `at`, newest first, across kinds; `more` is `true` when
 older ones were cut. The optional `since` is an RFC 3339 time and keeps only events at or after it; one that is not an
