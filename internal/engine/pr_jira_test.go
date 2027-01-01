@@ -3,6 +3,7 @@ package engine_test
 import (
 	"database/sql"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/schematicx/schematicx/examples"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 )
@@ -91,6 +93,37 @@ func TestOpenPR_SummaryPromptOfAJiraTicketHoldsOnlyTheDiff(t *testing.T) {
 		if strings.Contains(got, part) {
 			t.Errorf("summary prompt = %q, want no %q", got, part)
 		}
+	}
+}
+
+func TestOpenPR_FullExamplesSummaryOfAJiraTicketNamesItsKeyOnlyThroughTheEngine(t *testing.T) {
+	// Given G-1 from Jira ticket ABC-12 under the full example's pr-summary.md, and a claude that saves the summary
+	// prompt it gets and writes a summary without the key
+	gh := &pullsGitHub{}
+	f := jiraPRFixture(t, gh)
+	text, err := fs.ReadFile(examples.FS, "full/factories/full/pr-summary.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.engine.Definition.Current().Factories[0].PRSummary = string(text)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits made.txt and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt names ABC-12 and asks for no ticket line, and the body names ABC-12 once
+	got := readFileTrimmed(t, prompt)
+	if !strings.Contains(got, "ABC-12") {
+		t.Errorf("summary prompt = %q, want ABC-12", got)
+	}
+	for _, part := range []string{"#<number>", "**Ticket:**"} {
+		if strings.Contains(got, part) {
+			t.Errorf("summary prompt = %q, want no %q", got, part)
+		}
+	}
+	if body := postedPRBody(t, gh); strings.Count(body, "ABC-12") != 1 {
+		t.Errorf("PR body = %q, want ABC-12 exactly once", body)
 	}
 }
 

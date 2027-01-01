@@ -394,6 +394,9 @@ It then squash-merges, pinned to the head the conditions were judged on, and kee
 
 The prompt that writes the description of each PR the factory opens. Optional: without it, a built-in prompt is used.
 
+The engine follows the prompt with the ticket the PR is for and adds the line naming it to the body (`Closes #N` for a
+GitHub issue, `Ticket: ABC-12` for a Jira ticket), so a pr-summary.md writes no ticket line.
+
 ## Outcomes
 
 When an agent names an outcome `next` doesn't list, `finish` is refused with the valid ones. Close matches (case, quotes, trailing punctuation) are accepted. After two refusals the run stops, and a person can retry it from the page. Each outcome's exit may have its own `requires` (see [Exits and conditions](#exits-and-conditions)); a refusal for unmet conditions lists the station's other outcomes and does not count toward the two.

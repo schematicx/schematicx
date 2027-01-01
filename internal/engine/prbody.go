@@ -143,8 +143,25 @@ func (r *Engine) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	for _, part := range parts {
 		fmt.Fprintf(&b, "\n\n<%s>\n%s\n</%s>", part.tag, tagEscaper.Replace(part.text), part.tag)
 	}
+	if ticket := prSummaryTicket(in); ticket != "" {
+		b.WriteString("\n\n" + ticket)
+	}
 	b.WriteString("\n\n" + prSummaryNoTools)
 	return b.String()
+}
+
+// prSummaryTicket names the ticket the PR is for after every summary prompt, pr-summary.md or not, because the
+// factory adds the line naming it to the body and a guessed one would name another ticket.
+func prSummaryTicket(in prSummaryInput) string {
+	switch {
+	case in.ticketKey != "":
+		return fmt.Sprintf("This pull request is for Jira ticket %s. The factory adds the line naming it below your "+
+			"description, so do not name the ticket again and write no GitHub issue number for it.", in.ticketKey)
+	case in.issue != 0:
+		return fmt.Sprintf("This pull request is for GitHub issue #%d. The factory adds the line that closes it "+
+			"below your description, so write no ticket line of your own.", in.issue)
+	}
+	return ""
 }
 
 func (r *Engine) logger() *slog.Logger {
