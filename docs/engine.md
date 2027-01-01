@@ -174,17 +174,17 @@ key (`ABC-13`). A work item whose ticket key has neither form gets a refusal fro
 tracker's keys don't name sub-tasks by number.
 
 A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
-instead. A Jira workflow may offer done only from In Progress, so a merged Jira sub-task that gets no move to a status
-named Done is set in progress and then done, so that it doesn't end in Won't Do when Done can be reached that way; only
-then does it take another done-category status. When there is still no such move, it stays there without a word to the
-agent. `skip_subissue` comments the reason, then sets the sub-task done as not planned; Jira takes a done-category
-status named Won't Do, else Cancelled or Canceled, else any done one, by way of In Progress when it must. When the
-tracker cannot set states (`ErrUnsupported`) or the workflow
-offers no move to done (`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and
-answered as skipped but still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits
-for it, in this run and the work item's later ones. Any other failure to close refuses the skip and records nothing,
-so it can be tried again. When the merged work item ends, a sub-task a run recorded skipped that is still open is set
-done as not planned, the other open ones as completed, both by way of In Progress too.
+instead. A Jira workflow may offer done only from In Progress, so a merged Jira sub-task takes a status named Done, else
+any done-category one not named Won't Do, Cancelled or Canceled. Without such a move it is set in progress and then done
+in the same order, and only then does it take one named so. When there is still no move to done, it stays there, and the
+agent is told that it is still open in the tracker. `skip_subissue` comments the reason, then sets the sub-task done as
+not planned; Jira takes a done-category status named Won't Do, else Cancelled or Canceled, else any done one, by way of
+In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) or the workflow offers no move to done
+(`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
+still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits for it, in this run and
+the work item's later ones. Any other failure to close refuses the skip and records nothing, so it can be tried again.
+When the merged work item ends, a sub-task a run recorded skipped that is still open is set done as not planned, the
+other open ones as completed, both by way of In Progress too.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its

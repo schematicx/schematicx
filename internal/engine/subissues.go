@@ -819,8 +819,7 @@ func (s ToolSet) ownSpawn(ctx context.Context, branch string) (factory.Spawn, st
 }
 
 // addDoneLabel adds label to sub, or on a tracker without labels sets sub done as completed, answering a sentence on
-// why it could not, else "". A workflow that offers no move to done leaves sub open, maybe in progress, without a
-// sentence.
+// why it could not, else "". A workflow that offers no move to done leaves sub open, maybe in progress.
 func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label string) string {
 	if s.engine.Labels == nil {
 		return ""
@@ -828,7 +827,11 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 	err := s.engine.Labels.AddLabel(ctx, sub.Key, label)
 	if errors.Is(err, ticket.ErrUnsupported) && s.engine.Tickets != nil {
 		err = setSubTaskDone(ctx, s.engine.Tickets, sub.Key, ticket.Completed)
-		if err != nil && !errors.Is(err, ticket.ErrNoFittingMove) {
+		if errors.Is(err, ticket.ErrNoFittingMove) {
+			return fmt.Sprintf(" %s stays open in the tracker, whose workflow offers no way to close it.",
+				s.subTaskName(sub.Key))
+		}
+		if err != nil {
 			return fmt.Sprintf(" %s could not be set done: %s", s.subTaskName(sub.Key),
 				commandoutput.FirstLine(err.Error(), err))
 		}
@@ -842,15 +845,15 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 }
 
 // setSubTaskDone sets the sub-task with key done for reason. A Jira sub-task whose workflow offers no move to done from
-// where it is, or for ticket.Completed none to a status named Done, goes in progress first and then to any done status;
-// one that then still gets no such move stays there, with an error wrapping ticket.ErrNoFittingMove.
+// where it is, or for ticket.Completed only one to a cancelled status, goes in progress first and then to any done
+// status; one that then still gets no such move stays there, with an error wrapping ticket.ErrNoFittingMove.
 func setSubTaskDone(ctx context.Context, tickets TicketTracker, key string, reason ticket.DoneReason) error {
 	done := ticket.StateChange{State: factory.Done, Reason: reason}
 	if !isJiraKey(key) {
 		return tickets.SetState(ctx, key, done)
 	}
 	first := done
-	first.UsualStatusOnly = reason == ticket.Completed
+	first.NoCancelledStatus = reason == ticket.Completed
 	if err := tickets.SetState(ctx, key, first); !errors.Is(err, ticket.ErrNoFittingMove) {
 		return err
 	}

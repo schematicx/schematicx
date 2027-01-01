@@ -581,11 +581,16 @@ type perStatus struct {
 	offers map[string][]string
 }
 
-// newPerStatus is a perStatus over api, whose workflow has the statuses In Progress, Won't Do and Done.
+// newPerStatus is a perStatus over api, whose workflow has the statuses In Progress, In Review, Won't Do, Completed and
+// Done.
 func newPerStatus(api *jiratest.API, offers map[string][]string) *perStatus {
-	inProgressAndDone := jiratest.Workflow()
-	wontDo := jira.Transition{ID: "41", To: jira.Status{Name: "Won't Do", StatusCategory: jira.StatusCategory{Key: "done"}}}
-	api.SetWorkflow([]jira.Transition{inProgressAndDone[0], wontDo, inProgressAndDone[1]})
+	move := func(id, name, category string) jira.Transition {
+		return jira.Transition{ID: id, To: jira.Status{Name: name, StatusCategory: jira.StatusCategory{Key: category}}}
+	}
+	api.SetWorkflow([]jira.Transition{
+		move("21", "In Progress", "indeterminate"), move("22", "In Review", "indeterminate"),
+		move("41", "Won't Do", "done"), move("51", "Completed", "done"), move("31", "Done", "done"),
+	})
 	return &perStatus{API: api, offers: offers}
 }
 
@@ -600,11 +605,64 @@ func (p *perStatus) Transitions(ctx context.Context, key string) ([]jira.Transit
 	}), err
 }
 
-func TestMergeSubissue_MovesAJiraSubTaskToDoneAndNotToWontDo(t *testing.T) {
+func TestMergeSubissue_MovesAJiraSubTaskToTheDoneStatusItsWorkflowReaches(t *testing.T) {
 	t.Parallel()
 
-	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers Won't Do from To Do
-	// but Done only from In Progress, and a build agent that spawns implement, waits and merges its branch for 13
+	tests := []struct {
+		name   string
+		offers map[string][]string
+		want   string
+	}{
+		{
+			"Done only from In Progress, Won't Do from To Do",
+			map[string][]string{"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"}},
+			"Done",
+		},
+		{
+			"Completed only from To Do",
+			map[string][]string{"To Do": {"In Progress", "Won't Do", "Completed"}, "In Progress": {"In Review"}},
+			"Completed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, a workflow offering tt.offers, and a
+			// build agent that spawns implement, waits and merges its branch for 13
+			api := &jiratest.API{}
+			f := jiraTicketFixture(t, api, &bytes.Buffer{},
+				factory.Station{
+					Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+					Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
+				},
+				factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
+			api.Put("ABC-13", "alice")
+			api.MakeSubTaskOf("ABC-13", "ABC-12")
+			tracker := jira.NewTracker(newPerStatus(api, tt.offers), jiraSite)
+			f.engine.Tickets, f.engine.Labels = tracker, tracker
+			gitIn(t, f.personClone, "config", "user.name", "test")
+			gitIn(t, f.personClone, "config", "user.email", "test@example.com")
+			mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
+
+			// When the engine runs once
+			if err := f.engine.RunOnce(t.Context()); err != nil {
+				t.Fatalf("RunOnce: %v", err)
+			}
+
+			// Then ABC-13 is in tt.want
+			if status := abc13Status(api); status != tt.want {
+				t.Errorf("status of ABC-13 = %q, want %s", status, tt.want)
+			}
+		})
+	}
+}
+
+func TestMergeSubissue_SaysAJiraSubTaskStaysOpenWhenItsWorkflowOffersNoMoveToDone(t *testing.T) {
+	t.Parallel()
+
+	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers no done status, and
+	// a build agent that spawns implement, waits and merges its branch for 13
 	api := &jiratest.API{}
 	f := jiraTicketFixture(t, api, &bytes.Buffer{},
 		factory.Station{
@@ -614,22 +672,22 @@ func TestMergeSubissue_MovesAJiraSubTaskToDoneAndNotToWontDo(t *testing.T) {
 		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
 	api.Put("ABC-13", "alice")
 	api.MakeSubTaskOf("ABC-13", "ABC-12")
-	tracker := jira.NewTracker(newPerStatus(api, map[string][]string{
-		"To Do": {"In Progress", "Won't Do"}, "In Progress": {"Done"},
-	}), jiraSite)
+	tracker := jira.NewTracker(newPerStatus(api, map[string][]string{"To Do": {"In Progress"}}), jiraSite)
 	f.engine.Tickets, f.engine.Labels = tracker, tracker
 	gitIn(t, f.personClone, "config", "user.name", "test")
 	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
-	mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
+	dir := t.TempDir()
+	mergeClaude(t, f.engine, dir, "echo Save > label.txt", mergeArgs(13, implementBranch))
 
 	// When the engine runs once
 	if err := f.engine.RunOnce(t.Context()); err != nil {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then ABC-13 is in Done
-	if status := abc13Status(api); status != "Done" {
-		t.Errorf("status of ABC-13 = %q, want Done", status)
+	// Then the merge is accepted, saying that ABC-13 stays open in the tracker
+	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
+	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "ABC-13 stays open in the tracker") {
+		t.Errorf("answer = %+v, want it accepted saying ABC-13 stays open in the tracker", answer)
 	}
 }
 
@@ -681,7 +739,7 @@ func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemThroughInProgress(t *te
 	}
 }
 
-func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemInDoneWhereTheWorkflowReachesIt(t *testing.T) {
+func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemInTheDoneStatusItsWorkflowReaches(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -698,6 +756,16 @@ func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemInDoneWhereTheWorkflowR
 			"Done only from To Do",
 			map[string][]string{"To Do": {"In Progress", "Won't Do", "Done"}, "In Progress": {"Won't Do"}},
 			"Done",
+		},
+		{
+			"Completed only from To Do",
+			map[string][]string{"To Do": {"In Progress", "Won't Do", "Completed"}, "In Progress": {"In Review"}},
+			"Completed",
+		},
+		{
+			"Won't Do before Completed from In Progress",
+			map[string][]string{"To Do": {"In Progress"}, "In Progress": {"Won't Do", "Completed"}},
+			"Completed",
 		},
 		{"Won't Do only, from To Do", map[string][]string{"To Do": {"Won't Do"}}, "Won't Do"},
 	}

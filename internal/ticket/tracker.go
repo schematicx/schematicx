@@ -152,9 +152,9 @@ type StateChange struct {
 	Trigger string
 	// Reason is why a ticket set to Done is done.
 	Reason DoneReason
-	// UsualStatusOnly takes only a status with the tracker's usual name for the change, such as Jira's Done; a tracker
-	// that names its statuses freely and offers no such one answers an error wrapping ErrNoFittingMove.
-	UsualStatusOnly bool
+	// NoCancelledStatus leaves out a status with the tracker's usual name for dropped work, such as Jira's Won't Do; a
+	// tracker that names its statuses freely and offers only such ones answers an error wrapping ErrNoFittingMove.
+	NoCancelledStatus bool
 }
 
 // EndStation is the station a work item moves to when its way through its factory ends.

@@ -173,9 +173,9 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 
 // SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
 // that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
-// or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else, unless
-// change.UsualStatusOnly, the first. An issue already in that category or one further along (to do, in progress, done)
-// is left as it is, so SetState never moves one back.
+// or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else the first, for other Done
+// changes one not named so if there is any, and with change.NoCancelledStatus never one named so. An issue already in
+// that category or one further along (to do, in progress, done) is left as it is, so SetState never moves one back.
 // A move Jira refuses with a 400, as a workflow's validator may, is followed by the next fitting one. When none fits
 // or is left, it answers an error wrapping ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger
 // is not taken off.
@@ -206,9 +206,7 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 		}
 		fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
 			return t.To.StatusCategory.Key != category || t.NeedsField || refused[t.ID] ||
-				change.UsualStatusOnly && !slices.ContainsFunc(usualNames(change), func(name string) bool {
-					return strings.EqualFold(t.To.Name, name)
-				})
+				change.NoCancelledStatus && isCancelled(t.To)
 		})
 		if len(fitting) == 0 {
 			return errors.Join(fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
@@ -224,14 +222,27 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	}
 }
 
-// preferredMove is the first of fitting to a status named as change is usually named, else the first of fitting.
+// preferredMove is the first of fitting to a status named as change is usually named, else the first of fitting, which
+// for a change not made as ticket.NotPlanned is one to a status not named for dropped work if there is any.
 func preferredMove(fitting []Transition, change ticket.StateChange) Transition {
 	for _, name := range usualNames(change) {
 		if i := slices.IndexFunc(fitting, func(t Transition) bool { return strings.EqualFold(t.To.Name, name) }); i >= 0 {
 			return fitting[i]
 		}
 	}
+	if change.Reason != ticket.NotPlanned {
+		if i := slices.IndexFunc(fitting, func(t Transition) bool { return !isCancelled(t.To) }); i >= 0 {
+			return fitting[i]
+		}
+	}
 	return fitting[0]
+}
+
+// cancelledNames is the names, most fitting first, Jira's own workflows give the status of dropped work.
+var cancelledNames = []string{"Won't Do", "Cancelled", "Canceled"}
+
+func isCancelled(status Status) bool {
+	return slices.ContainsFunc(cancelledNames, func(name string) bool { return strings.EqualFold(status.Name, name) })
 }
 
 // usualNames is the names, most fitting first, Jira's own workflows give the status change sets a ticket to.
@@ -240,7 +251,7 @@ func usualNames(change ticket.StateChange) []string {
 	case change.State == factory.InProgress:
 		return []string{"In Progress"}
 	case change.State == factory.Done && change.Reason == ticket.NotPlanned:
-		return []string{"Won't Do", "Cancelled", "Canceled"}
+		return cancelledNames
 	case change.State == factory.Done:
 		return []string{"Done"}
 	}
