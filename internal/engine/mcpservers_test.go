@@ -773,7 +773,7 @@ func TestRunOnce_GivesTheAgentAToolTheDefinitionGainedWhenTheServersWereReadForT
 	}
 	writeFile("factory.yaml", "name: Gizmo\nletter: G\ncolor: oklch(0.68 0.12 230)\n")
 	writeFile("stations/implement.md", station("Edit, Bash"))
-	holder, err := definition.NewHolder(dir, nil, nil, nil, []string{"aws"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	holder, err := definition.NewHolder(dir, nil, nil, nil, []string{"aws"}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}

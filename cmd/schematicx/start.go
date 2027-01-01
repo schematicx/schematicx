@@ -706,7 +706,7 @@ func (n *newConns) closeAll() {
 func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, identities []string, reads *gateway.Client) {
 	workItems.Pulls = reads
 	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identities, outsideReviewerNames(cfg),
-		mcpServerNames(cfg), "", reads)
+		mcpServerNames(cfg), jiraStatusStations(cfg), "", reads)
 }
 
 // later is a handler served by *h once ready is closed, which must happen after *h is set.
@@ -745,14 +745,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			fmt.Fprintln(stderr, refusal)
 			return 2
 		}
-	} else if def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
-		outsideReviewerNames(cfg), mcpServerNames(cfg), logger); err != nil {
+	} else if _, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
+		outsideReviewerNames(cfg), mcpServerNames(cfg), jiraStatusStations(cfg), logger); err != nil {
 		// The gateway of the program's own announces config.yaml's identities, so the definition is checked before
 		// anything listens.
 		printDefinitionError(stderr, cfg.Definition, err)
-		return 2
-	} else if problems := definition.CheckJiraStatuses(*def.Current(), jiraStatusStations(cfg)); len(problems) > 0 {
-		printDefinitionError(stderr, cfg.Definition, problems)
 		return 2
 	}
 	if !isLoopbackListen(cfg.Listen) {
@@ -874,15 +871,10 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), settings.Identities, outsideReviewerNames(cfg),
-		mcpServerNames(cfg), logger)
+		mcpServerNames(cfg), jiraStatusStations(cfg), logger)
 	if err != nil {
 		_ = listener.Close()
 		printDefinitionError(stderr, cfg.Definition, err)
-		return 2
-	}
-	if problems := definition.CheckJiraStatuses(*def.Current(), jiraStatusStations(cfg)); len(problems) > 0 {
-		_ = listener.Close()
-		printDefinitionError(stderr, cfg.Definition, problems)
 		return 2
 	}
 	workItems := workItemsSettings(cfg, def)

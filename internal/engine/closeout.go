@@ -56,7 +56,8 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 		if skipped[strings.ToLower(sub.Key)] {
 			reason = ticket.NotPlanned
 		}
-		if err := setSubTaskDone(ctx, r.Tickets, sub.Key, reason); err != nil {
+		if err := setSubTaskDone(ctx, r.Tickets, sub.Key, reason); err != nil &&
+			!errors.Is(err, ticket.ErrNoStatusNamed) {
 			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
 		}
 	}

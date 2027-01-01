@@ -440,31 +440,20 @@ func (s ToolSet) readProgress(ctx context.Context) (progressFacts, error) {
 		return progressFacts{}, fmt.Errorf("read the sub-issues recorded for %s: %w",
 			factory.Ref(s.run.Letter, s.run.Number), err)
 	}
-	leftOpen := subissueKeys(entries, s.run.TicketKey, func(d factory.SubissueData) bool {
-		return d.Action == factory.SubissueSkipped && d.LeftOpen
-	})
-	return progressFacts{
-		doneLabel: s.subissueDoneLabel(), merged: merged, leftOpen: leftOpen,
-		recordedMerged: recordedKeys(entries, s.run.TicketKey, factory.SubissueMerged),
-		skipped:        recordedKeys(entries, s.run.TicketKey, factory.SubissueSkipped),
-	}, nil
-}
-
-// recordedKeys is the lower-case keys of the sub-tasks of parentKey that entries record action of.
-func recordedKeys(entries []factory.Entry, parentKey, action string) map[string]bool {
-	keys := map[string]bool{}
-	for _, e := range entries {
-		var data factory.SubissueData
-		if e.Kind != factory.KindSubissue || json.Unmarshal(e.Data, &data) != nil || data.Action != action {
-			continue
-		}
-		key := data.Key
-		if key == "" {
-			key = keyInScope(parentKey, data.Number)
-		}
-		keys[strings.ToLower(key)] = true
+	facts := progressFacts{
+		doneLabel: s.subissueDoneLabel(), merged: merged,
+		recordedMerged: map[string]bool{}, skipped: map[string]bool{}, leftOpen: map[string]bool{},
 	}
-	return keys
+	for key, data := range recordedSubissues(entries, s.run.TicketKey) {
+		switch data.Action {
+		case factory.SubissueMerged:
+			facts.recordedMerged[key] = true
+		case factory.SubissueSkipped:
+			facts.skipped[key] = true
+		}
+		facts.leftOpen[key] = data.Action == factory.SubissueSkipped && data.LeftOpen
+	}
+	return facts, nil
 }
 
 // progressOf is sub's progress, merged, skipped or todo. A Jira sub-task's progress is the factory's own record of its
@@ -860,7 +849,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 			return fmt.Sprintf(" %s stays open in the tracker: %s", s.subTaskName(sub.Key),
 				commandoutput.FirstLine(err.Error(), err))
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, ticket.ErrNoStatusNamed) {
 			return fmt.Sprintf(" %s could not be set done: %s", s.subTaskName(sub.Key),
 				commandoutput.FirstLine(err.Error(), err))
 		}
@@ -874,7 +863,8 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 }
 
 // setSubTaskDone sets the sub-task with key done for reason, merged for ticket.Completed and skipped for
-// ticket.NotPlanned. A Jira sub-task goes to the status its project names for that, and stays where it is without one.
+// ticket.NotPlanned. A Jira sub-task goes to the status its project names for that; without one it stays where it is and
+// the error wraps ticket.ErrNoStatusNamed.
 func setSubTaskDone(ctx context.Context, tickets TicketTracker, key string, reason ticket.DoneReason) error {
 	return tickets.SetState(ctx, key, ticket.StateChange{State: factory.Done, Reason: reason, SubTask: true})
 }
@@ -969,7 +959,8 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	}
 	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
 	err = setSubTaskDone(ctx, s.engine.Tickets, sub.Key, ticket.NotPlanned)
-	leftOpen := errors.Is(err, ticket.ErrUnsupported) || errors.Is(err, ticket.ErrNoFittingMove)
+	leftOpen := errors.Is(err, ticket.ErrUnsupported) || errors.Is(err, ticket.ErrNoFittingMove) ||
+		errors.Is(err, ticket.ErrNoStatusNamed)
 	if err != nil && !leftOpen {
 		return refused(fmt.Sprintf("Commented on %s but could not close it: %s", name,
 			commandoutput.FirstLine(err.Error(), err))), nil
@@ -978,10 +969,10 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 	switch {
 	case errors.Is(err, ticket.ErrNoFittingMove):
 		why = commandoutput.FirstLine(err.Error(), err)
+	case errors.Is(err, ticket.ErrNoStatusNamed):
+		why = "its project names no status for skipped sub-tasks"
 	case leftOpen:
 		why = "the tracker offers no way to close it"
-	case err == nil && s.leftWhereItIs(ctx, sub.Key):
-		leftOpen, why = true, "its project names no status for skipped sub-tasks"
 	}
 	at := s.engine.now()
 	data := s.subissueData(factory.SubissueSkipped, sub, at)
@@ -993,16 +984,11 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{Text: fmt.Sprintf("Skipped sub-issue %s %s: it counts as skipped, but stays open in the "+
 			"tracker: %s.", name, tagEscaper.Replace(sub.Title), strings.TrimSuffix(why, "."))}, nil
 	}
-	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue %s %s: it is closed as not planned.", name,
-		tagEscaper.Replace(sub.Title))}, nil
-}
-
-// leftWhereItIs reports whether the Jira sub-task with key is still not done, as one is whose project names no status
-// for it; a failed read, and a key of another tracker, which closes it, answer false.
-func (s ToolSet) leftWhereItIs(ctx context.Context, key string) bool {
-	if !isJiraKey(key) {
-		return false
+	closed := "closed as not planned"
+	if isJiraKey(sub.Key) {
+		// The status its project names for skipped sub-tasks may be one Jira counts as open.
+		closed = "set as skipped in Jira"
 	}
-	tk, err := s.engine.Tickets.Read(ctx, key)
-	return err == nil && tk.State != factory.Done
+	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue %s %s: it is %s.", name, tagEscaper.Replace(sub.Title),
+		closed)}, nil
 }

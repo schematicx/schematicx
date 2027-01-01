@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,21 +53,33 @@ func keyInScope(key string, number int) string {
 }
 
 // subissueKeys is the keys, lower-cased, of the sub-tasks of the ticket parentKey whose latest entry of kind subissue
-// in entries, oldest first, keep holds for; an entry without a key names the sub-task numbered as it is in parentKey's scope.
+// in entries, oldest first, keep holds for.
 func subissueKeys(entries []factory.Entry, parentKey string, keep func(factory.SubissueData) bool) map[string]bool {
 	keys := map[string]bool{}
-	for _, e := range entries {
-		var data factory.SubissueData
-		if e.Kind != factory.KindSubissue || json.Unmarshal(e.Data, &data) != nil {
-			continue
-		}
-		key := data.Key
-		if key == "" {
-			key = keyInScope(parentKey, data.Number)
-		}
-		keys[strings.ToLower(key)] = keep(data)
+	for key, data := range recordedSubissues(entries, parentKey) {
+		keys[key] = keep(data)
 	}
 	return keys
+}
+
+// recordedSubissues is the data of each entry of kind subissue in entries, in their order, by its sub-task's lower-case
+// key; an entry without a key names the sub-task numbered as it is in parentKey's scope.
+func recordedSubissues(entries []factory.Entry, parentKey string) iter.Seq2[string, factory.SubissueData] {
+	return func(yield func(string, factory.SubissueData) bool) {
+		for _, e := range entries {
+			var data factory.SubissueData
+			if e.Kind != factory.KindSubissue || json.Unmarshal(e.Data, &data) != nil {
+				continue
+			}
+			key := data.Key
+			if key == "" {
+				key = keyInScope(parentKey, data.Number)
+			}
+			if !yield(strings.ToLower(key), data) {
+				return
+			}
+		}
+	}
 }
 
 // scopeWord is what the scope of the work item's ticket is called: a repo on GitHub, a project in Jira.

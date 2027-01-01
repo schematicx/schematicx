@@ -152,7 +152,7 @@ func TestMCPReloader_LetsTheDefinitionHolderTakeAStationNamingAServerConfigYAMLG
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "examples", "minimal"))); err != nil {
 		t.Fatal(err)
 	}
-	def, err := definition.NewHolder(dir, nil, nil, nil, []string{"aws"}, slog.New(slog.DiscardHandler))
+	def, err := definition.NewHolder(dir, nil, nil, nil, []string{"aws"}, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

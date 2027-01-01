@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -37,6 +39,25 @@ func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number i
 		return factory.TicketWrite{}, fmt.Errorf("keep the %s write of %s: %w", state, factory.Ref(letter, number), err)
 	}
 	return ticketWrite(PendingTicketWritesRow(row))
+}
+
+// keepJiraArrival keeps the in progress write for station of the Jira ticket of run runID's work item, in the
+// transaction of the move there, so that no stop between the two loses it; a work item without one keeps none.
+func keepJiraArrival(ctx context.Context, q *Queries, runID int64, station string, at time.Time) error {
+	w, err := q.JiraWorkItemOfRun(ctx, JiraWorkItemOfRunParams{RunID: runID, Tracker: factory.JiraTracker})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
+			State: string(factory.InProgress), Station: station, CreatedAt: formatTime(at), Letter: w.Letter,
+			Number: w.Number,
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("keep the ticket's write: %w", err)
+	}
+	return nil
 }
 
 // AddTicketCommentWrite keeps a pending comment of text, about link, on the ticket of the work item letter-number,

@@ -630,9 +630,10 @@ func TestTracker_SetStateCallsJiraNotAtAllForASubTaskWhoseStatusIsNotNamed(t *te
 
 			// When sub-task ABC-2 is set as tt.change says
 			err := tracker.SetState(t.Context(), "ABC-2", tt.change)
-			// Then it answers nil without reaching Jira
-			if err != nil {
-				t.Errorf("SetState = %v, want nil", err)
+
+			// Then it answers that no status is named, without reaching Jira
+			if !errors.Is(err, ticket.ErrNoStatusNamed) {
+				t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoStatusNamed", err)
 			}
 		})
 	}

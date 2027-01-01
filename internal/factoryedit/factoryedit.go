@@ -40,6 +40,7 @@ type Editor struct {
 	served     []string
 	identities []string
 	outside    []string
+	jira       map[string][]string
 	tempRoot   string
 	github     PullRequests
 	saving     sync.Mutex
@@ -51,15 +52,16 @@ type Editor struct {
 // New returns an editor of the definition folder dir. served is the GitHub owner/repo of each served repository, which
 // a station's starts_on repos must be among, identities the identity names config.yaml gives, which a station's
 // posts_as must be among, and outsideReviewers its outside reviewer names, which with identities and person an exit's
-// approved must be among, and mcpServers its MCP server names, which a station's <server>/<tool> tools must name. A
+// approved must be among, and mcpServers its MCP server names, which a station's <server>/<tool> tools must name,
+// and jiraStations the station keys its Jira projects' statuses name by project, each of which a factory must have. A
 // check copies the definition into a new folder under tempRoot, or under the system's temporary folder when tempRoot
 // is "". gh opens the pull request of a pull-request save; it may be nil when saves only write the folder.
-func New(dir string, served, identities, outsideReviewers, mcpServers []string, tempRoot string,
-	gh PullRequests,
+func New(dir string, served, identities, outsideReviewers, mcpServers []string,
+	jiraStations map[string][]string, tempRoot string, gh PullRequests,
 ) *Editor {
 	return &Editor{
 		dir: dir, served: served, identities: identities, outside: outsideReviewers, mcpServers: mcpServers,
-		tempRoot: tempRoot, github: gh,
+		jira: jiraStations, tempRoot: tempRoot, github: gh,
 	}
 }
 

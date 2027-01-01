@@ -644,7 +644,7 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToTheDroppedStatusInOneM
 	)
 
 	// Then ABC-13 got the skip comment and the one move to Won't Do
-	if want := "Skipped sub-issue ABC-13 Add the label: it is closed as not planned."; answers[1].IsError ||
+	if want := "Skipped sub-issue ABC-13 Add the label: it is set as skipped in Jira."; answers[1].IsError ||
 		answers[1].Content[0].Text != want {
 		t.Errorf("skip_subissue = %+v, want %q", answers[1], want)
 	}
@@ -654,6 +654,32 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToTheDroppedStatusInOneM
 	}
 	if diff := cmp.Diff([]string{"ABC-13 41"}, abc13Moves(api)); diff != "" {
 		t.Errorf("moves of ABC-13 (-want +got):\n%s", diff)
+	}
+}
+
+func TestSkipSubissue_SaysAJiraSubTaskMovedToADroppedStatusOutsideDoneIsSetAsSkipped(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose project names In Progress, not of Jira's done
+	// category, for skipped parts
+	api := &jiratest.API{}
+	f := jiraSkipFixture(t, api, map[string]jira.SubTaskStatuses{"ABC": {Dropped: "In Progress"}})
+
+	// When the agent creates sub-task ABC-13 and skips it
+	answers := answerTexts(toolsRun(t, f,
+		toolCall{"create_subissue", subissueArgs("Add the label")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+	))
+
+	// Then ABC-13 got the one move, and the skip is answered and recorded as made, not as left open
+	if diff := cmp.Diff([]string{"ABC-13 21"}, abc13Moves(api)); diff != "" {
+		t.Errorf("moves of ABC-13 (-want +got):\n%s", diff)
+	}
+	if want := "Skipped sub-issue ABC-13 Add the label: it is set as skipped in Jira."; answers[1] != want {
+		t.Errorf("skip_subissue = %q, want %q", answers[1], want)
+	}
+	if entries := subissueEntries(t, f); len(entries) != 2 || entries[1].Action != "skipped" || entries[1].LeftOpen {
+		t.Errorf("subissue entries = %+v, want created then skipped, not left open", entries)
 	}
 }
 

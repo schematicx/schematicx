@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -266,5 +267,118 @@ func TestPullRequestsMissingTicketWrites_ListsAReplacedPRToo(t *testing.T) {
 	}
 	if diff := cmp.Diff([]factory.TicketPullRequest{pull(5, pulls+"5"), pull(6, pulls+"6")}, got); diff != "" {
 		t.Errorf("PRs (-want +got):\n%s", diff)
+	}
+}
+
+// stationsOfPendingWrites is the station of each pending write to tracker's tickets, oldest first.
+func stationsOfPendingWrites(t *testing.T, s *Store, tracker string) []string {
+	t.Helper()
+	pending, err := s.PendingTicketWrites(t.Context(), tracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stations []string
+	for _, w := range pending {
+		stations = append(stations, w.Station)
+	}
+	return stations
+}
+
+func TestMovingAWorkItem_KeepsItsJiraTicketsWriteOverARestartRightAfterTheMove(t *testing.T) {
+	finish := func(to factory.Arrival) func(*testing.T, *Store, int64) error {
+		return func(t *testing.T, s *Store, runID int64) error {
+			_, _, _, err := s.FinishRunAndMove(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: to.Station}, to, writeTime)
+			return err
+		}
+	}
+	for _, c := range []struct {
+		name string
+		move func(*testing.T, *Store, int64) error
+	}{
+		{"a finished run", finish(toReview)},
+		{"a finished run to a wait station", finish(factory.Arrival{
+			Station: "review", Wait: factory.WaitStation{WaitFor: factory.WaitPRMerged, Next: factory.End},
+		})},
+		{"a settled wait", func(t *testing.T, s *Store, runID int64) error {
+			if _, _, err := s.FinishRunAndHold(t.Context(), runID, newEntry(t, factory.KindDone),
+				factory.Finish{Next: "review"}, factory.WaitPRMerged, writeTime); err != nil {
+				return err
+			}
+			_, _, _, err := s.SettleWait(t.Context(), runID, eventEntry(t), toReview, writeTime)
+			return err
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Given G-1 from ABC-7, admitted at build with its run there started
+			path := filepath.Join(t.TempDir(), "schematicx.db")
+			s := reopen(t, path)
+			number := jiraItem(t, s, "ABC-7")
+			runID, _, err := s.StartRun(t.Context(), "g", number, writeTime, newEntry(t, factory.KindIssue))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// When the store moves it to review and the database is opened again
+			if err := c.move(t, s, runID); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s = reopen(t, path)
+
+			// Then the writes for build and review are pending
+			if diff := cmp.Diff([]string{"build", "review"}, stationsOfPendingWrites(t, s, factory.JiraTracker)); diff != "" {
+				t.Errorf("stations of the pending writes (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestFinishRunAndMove_KeepsNoWriteToAGitHubTicket(t *testing.T) {
+	// Given G-1 from a GitHub issue with its run at implement started
+	s := openRunStore(t)
+	runID, _, err := s.StartRun(t.Context(), "g", 1, admitted, newEntry(t, factory.KindIssue))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When it moves to review
+	finishAndMove(t, s, runID, "review")
+
+	// Then no write to a GitHub ticket is pending
+	if got := stationsOfPendingWrites(t, s, "github"); len(got) != 0 {
+		t.Errorf("stations of the pending writes = %v, want none", got)
+	}
+}
+
+func TestTicketWriteStationsMigration_GivesAPendingInProgressWriteItsWorkItemsStation(t *testing.T) {
+	// Given a database at migration 0058 holding G-1 from ABC-7 at build with a pending in progress write
+	path := filepath.Join(t.TempDir(), "schematicx.db")
+	s, _, err := open(t.Context(), path, migrationsUpTo(t, 58))
+	if err != nil {
+		t.Fatalf("open at 0058: %v", err)
+	}
+	item := newWorkItem("g", "acme/widgets", 7, writeTime)
+	item.Station = "build"
+	item.Ticket.Tracker, item.Ticket.Key, item.Ticket.State = factory.JiraTracker, "ABC-7", factory.ToDo
+	if _, err := s.InsertWorkItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.writer.ExecContext(t.Context(), "INSERT INTO ticket_writes (work_item_id, kind, state, created_at) "+
+		"SELECT id, 'state', 'in_progress', ? FROM work_items", formatTime(writeTime)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// When opening it with every migration
+	s, _ = openFS(t, path, migrationFiles)
+
+	// Then the pending write is for build
+	if diff := cmp.Diff([]string{"build"}, stationsOfPendingWrites(t, s, factory.JiraTracker)); diff != "" {
+		t.Errorf("stations of the pending writes (-want +got):\n%s", diff)
 	}
 }

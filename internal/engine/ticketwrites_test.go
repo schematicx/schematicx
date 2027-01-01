@@ -84,7 +84,7 @@ func TestRunOnce_AFailingJiraMoveStillMovesTheWorkItemAndThePollMakesItLater(t *
 	}
 	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses))
 
-	// Then both runs are done, the failure of ABC-12 is logged, ABC-12 is still to do and its writes for b and end are
+	// Then both runs are done, the failure of ABC-12 is logged, ABC-12 is still to do and its write for b is
 	// pending
 	want := []visit{
 		{Station: "a", Number: 1, Status: factory.RunDone, Next: "b"},
@@ -99,7 +99,7 @@ func TestRunOnce_AFailingJiraMoveStillMovesTheWorkItemAndThePollMakesItLater(t *
 	if got := api.Category("ABC-12"); got != "new" {
 		t.Errorf("ABC-12 in category %q, want new", got)
 	}
-	if diff := cmp.Diff([]string{"ABC-12 in_progress", "ABC-12 in_progress"}, pendingJira(t, f)); diff != "" {
+	if diff := cmp.Diff([]string{"ABC-12 in_progress"}, pendingJira(t, f)); diff != "" {
 		t.Errorf("pending writes (-want +got):\n%s", diff)
 	}
 

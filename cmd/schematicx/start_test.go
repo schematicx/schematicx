@@ -1237,7 +1237,7 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 	})
 	t.Cleanup(stopOnce)
 	cfg := config.Config{Definition: dir, Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
-	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, nil, logger)
+	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, nil, nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

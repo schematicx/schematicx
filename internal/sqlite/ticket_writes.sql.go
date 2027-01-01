@@ -89,6 +89,31 @@ func (q *Queries) AddTicketStateWrite(ctx context.Context, arg AddTicketStateWri
 	return err
 }
 
+const jiraWorkItemOfRun = `-- name: JiraWorkItemOfRun :one
+SELECT w.letter, w.number
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+JOIN tickets t ON t.id = w.ticket_id
+WHERE r.id = ?1 AND t.tracker = ?2
+`
+
+type JiraWorkItemOfRunParams struct {
+	RunID   int64
+	Tracker string
+}
+
+type JiraWorkItemOfRunRow struct {
+	Letter string
+	Number int64
+}
+
+func (q *Queries) JiraWorkItemOfRun(ctx context.Context, arg JiraWorkItemOfRunParams) (JiraWorkItemOfRunRow, error) {
+	row := q.db.QueryRowContext(ctx, jiraWorkItemOfRun, arg.RunID, arg.Tracker)
+	var i JiraWorkItemOfRunRow
+	err := row.Scan(&i.Letter, &i.Number)
+	return i, err
+}
+
 const markTicketWriteSent = `-- name: MarkTicketWriteSent :execrows
 UPDATE ticket_writes SET sent = 1 WHERE id = ?1
 `

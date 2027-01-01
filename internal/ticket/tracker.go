@@ -21,6 +21,10 @@ var ErrNoSubTasks = errors.New("the ticket cannot get sub-tasks")
 // state that it can make by itself, such as one that asks for a field.
 var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
 
+// ErrNoStatusNamed is wrapped by the error of SetState for a sub-task whose project names no status for how its part
+// ended, which is left where it is.
+var ErrNoStatusNamed = errors.New("its project names no status for it")
+
 // NoFittingMoveError is an error wrapping ErrNoFittingMove for a ticket whose workflow offers no move, that asks for no
 // field, to the status wanted from where the ticket is.
 type NoFittingMoveError struct {
@@ -72,7 +76,8 @@ type Tracker interface {
 	// StartedBy returns, per start signal of the ticket with key, the tracker's name of whoever last gave it.
 	StartedBy(ctx context.Context, key string) (map[string]string, error)
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
-	// tracker answers an error wrapping ErrUnsupported for a state it cannot show.
+	// tracker answers an error wrapping ErrUnsupported for a state it cannot show, and one wrapping ErrNoStatusNamed for
+	// a sub-task whose project names no status for change.
 	SetState(ctx context.Context, key string, change StateChange) error
 	// Newest returns a key that every sub-task of the ticket with parentKey created from now on is newer than, for
 	// NewSubTask's After; "" when the tracker has none.

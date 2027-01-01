@@ -6,6 +6,13 @@ WHERE w.letter = sqlc.arg(letter) AND w.number = sqlc.arg(number) AND NOT EXISTS
     WHERE l.id = (SELECT MAX(m.id) FROM ticket_writes m WHERE m.work_item_id = w.id AND m.kind = 'state')
         AND l.state = sqlc.arg(state) AND l.station = sqlc.arg(station));
 
+-- name: JiraWorkItemOfRun :one
+SELECT w.letter, w.number
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+JOIN tickets t ON t.id = w.ticket_id
+WHERE r.id = sqlc.arg(run_id) AND t.tracker = sqlc.arg(tracker);
+
 -- name: TicketStateWrite :one
 SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.station, tw.text, tw.created_at, tw.status,
     tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try

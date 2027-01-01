@@ -200,7 +200,8 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 // WithStatuses, that is the status of the station change brings its work item to: change.To for an in-progress change,
 // and ticket.EndStation for a done one made as ticket.Completed, a merge; at end in progress, and done otherwise, it is
 // not moved. For a change.SubTask, named in WithSubTaskStatuses, it is Done for ticket.Completed and Dropped for
-// ticket.NotPlanned. Without a status named Jira is not called. An issue in Jira's done category, or already in the
+// ticket.NotPlanned. Without a status named Jira is not called, and a sub-task answers an
+// error wrapping ticket.ErrNoStatusNamed. An issue in Jira's done category, or already in the
 // status, is left as it is. Otherwise it takes the move to that status that asks for no field; a move Jira refuses with
 // a 400, as a workflow's validator may, is followed by the next such one. When none is offered or left, it answers a
 // *ticket.NoFittingMoveError. Labels stay as people set them, so change.Trigger is not taken off.
@@ -210,6 +211,9 @@ func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateC
 	}
 	wanted := tr.wanted(projectOf(key), change)
 	if wanted == "" {
+		if change.SubTask {
+			return fmt.Errorf("move the sub-task %s: %w", key, ticket.ErrNoStatusNamed)
+		}
 		return nil
 	}
 	refused := map[string]bool{}

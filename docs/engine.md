@@ -235,6 +235,8 @@ jira:
   ticket of the project is moved. Its optional `subtask_statuses` names the status a sub-task moves to when its part is
   merged (`done`) and when it is skipped (`dropped`), such as `{ done: Done, dropped: Won't Do }`; another key and an
   empty name are refused. A sub-task whose status is not named stays where it is.
+  A station key in `statuses` that no factory has is refused at start and by `schematicx check`, and a reload or an
+  edit that leaves one without its station is not taken.
 - `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
 
 A ticket starts work the way a GitHub issue does, with two labels: `factory:<key>` names the factory, and the
@@ -282,7 +284,8 @@ round can delay it beyond the poll interval. A write Jira did not take, such as 
 want of a permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round.
 After the fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
 
-Only a kept write is sent. A ticket's moves are made in order, so the move to `end`'s status waits for a pending earlier
+Only a kept write is sent. The move to a station's status is kept in the same transaction as the work item's move there,
+so a stop in between does not lose it. A ticket's moves are made in order, so the move to `end`'s status waits for a pending earlier
 one; a failing comment holds back no move. A comment whose answer was lost is looked for on the
 ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
 deleted during that look, it is looked for again at a later try instead of being sent.

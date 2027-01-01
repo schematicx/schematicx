@@ -480,41 +480,26 @@ func TestTracker_SetStateMovesTheTicketToTheStatusItsProjectNamesForTheStation(t
 		change ticket.StateChange
 		want   string
 	}{
-		{"arriving at build", ticket.StateChange{State: factory.InProgress, From: "plan", To: "build"}, "In Progress"},
-		{"arriving at review", ticket.StateChange{State: factory.InProgress, From: "build", To: "review"}, "In Review"},
-		{"done as merged", ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, "Ready for QA"},
+		{"arriving at build", ticket.StateChange{State: factory.InProgress, From: "plan", To: "build"}, "ABC-1 21"},
+		{"arriving at review", ticket.StateChange{State: factory.InProgress, From: "build", To: "review"}, "ABC-1 31"},
+		{"done as merged", ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, "ABC-1 41"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given ABC-1 in To Do, in project ABC naming In Progress, In Review and Ready for QA for its stations
-			tracker, _ := namedTracker(t, namedToDo, qaStatuses)
+			tracker, fake := namedTracker(t, namedToDo, qaStatuses)
 
 			// When setting it to tt.change
 			err := tracker.SetState(t.Context(), "ABC-1", tt.change)
-			// Then it is in tt.want
+			// Then Jira got the one move tt.want
 			if err != nil {
 				t.Fatalf("SetState = %v, want nil", err)
 			}
-			got, err := tracker.Read(t.Context(), "ABC-1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if diff := cmp.Diff(namedStatusState(tt.want), got.State); diff != "" {
-				t.Errorf("state (-want +got):\n%s", diff)
+			if diff := cmp.Diff([]string{tt.want}, fake.moved()); diff != "" {
+				t.Errorf("moves (-want +got):\n%s", diff)
 			}
 		})
 	}
-}
-
-// namedStatusState is the state of the named workflow's status called name.
-func namedStatusState(name string) factory.State {
-	if name == namedDone.Name {
-		return factory.Done
-	}
-	if name == namedToDo.Name {
-		return factory.ToDo
-	}
-	return factory.InProgress
 }
 
 func TestTracker_SetStateMovesTheTicketBackToTheStatusOfAStationItReturnsTo(t *testing.T) {
