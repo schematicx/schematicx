@@ -28,7 +28,7 @@ func (l *Local) keyRefused(err error) {
 	if !due {
 		return
 	}
-	l.logger().Error("the engine refused "+l.keyName()+"; trying again", "err", err)
+	l.logger().Error("the engine refused "+l.keyName(), "err", err)
 }
 
 // keyName is what the log calls Local's key, with KeyEnv when it is set.

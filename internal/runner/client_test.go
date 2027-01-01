@@ -709,10 +709,11 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-func TestClient_KeepsARefusalOfItsKeyWhoseBodyIsReadAsItsContextEnds(t *testing.T) {
+func TestClient_KeepsARefusalOfItsKeyWhoseBodyComesAfterItsContextEnded(t *testing.T) {
 	t.Parallel()
 
-	// Given an engine whose refusal of the key has arrived up to its body as the call's context ends
+	// Given an engine whose refusal of the key has arrived up to its body, which comes 100 ms after the call's
+	// context ended
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	body := strings.NewReader(`{"error":"the runner key is missing or wrong"}`)
@@ -721,9 +722,13 @@ func TestClient_KeepsARefusalOfItsKeyWhoseBodyIsReadAsItsContextEnds(t *testing.
 			return &http.Response{
 				StatusCode: http.StatusUnauthorized, Header: http.Header{},
 				Body: io.NopCloser(readerFunc(func(p []byte) (int, error) {
-					cancel()
-					if err := req.Context().Err(); err != nil {
-						return 0, err
+					if ctx.Err() == nil {
+						cancel()
+						select {
+						case <-req.Context().Done():
+							return 0, req.Context().Err()
+						case <-time.After(100 * time.Millisecond):
+						}
 					}
 					return body.Read(p)
 				})),
@@ -772,6 +777,32 @@ func TestClient_GivesUpSoonOnARefusalWhoseBodyDoesNotComeAfterItsContextEnded(t 
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("Announce still waits for the body 5 seconds after its context ended")
+	}
+}
+
+func TestClient_SendsNothingOnceItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a call's context that has ended
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var sent atomic.Int32
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			sent.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then it fails as cancelled and no request was sent
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Announce: %v, want context.Canceled", err)
+	}
+	if n := sent.Load(); n != 0 {
+		t.Errorf("requests sent = %d, want 0", n)
 	}
 }
 

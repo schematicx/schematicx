@@ -325,6 +325,10 @@ const refusalReadLimit = time.Second
 // try sends one try of a call, within timeout, and answers its status and body; its error is a failure on the way. Once
 // a 401 arrived, its body is read for refusalReadLimit after ctx ended, since only the body tells a refused key.
 func (c *Client) try(ctx context.Context, path string, payload []byte, timeout time.Duration) (int, []byte, error) {
+	// AfterFunc below cancels in its own goroutine, so a request could still go out after ctx ended.
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
 	tryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	stopCancel := context.AfterFunc(ctx, cancel)

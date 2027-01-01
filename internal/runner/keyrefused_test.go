@@ -80,9 +80,9 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// failingRunner starts a Local at jobs, retrying every millisecond, whose Work's clock is clock and which logs into
-// the answered function's text.
-func failingRunner(t *testing.T, jobs *failingJobs, clock *fakeClock) (logged func() string, returned chan error,
+// failingRunner starts a Local at jobs, retrying every millisecond, whose Work's clock is clock, which drains once
+// drain closes and which logs into the answered function's text.
+func failingRunner(t *testing.T, jobs *failingJobs, clock *fakeClock, drain <-chan struct{}) (logged func() string, returned chan error,
 	cancel context.CancelFunc,
 ) {
 	t.Helper()
@@ -90,7 +90,7 @@ func failingRunner(t *testing.T, jobs *failingJobs, clock *fakeClock) (logged fu
 	var logsMu sync.Mutex
 	local := &runner.Local{
 		Jobs: jobs, Work: &runner.Work{Home: t.TempDir(), Now: clock.Now}, KeyEnv: "SCHEMATICX_RUNNER_KEY",
-		TakeRetry: time.Millisecond, AnnounceEvery: time.Millisecond,
+		TakeRetry: time.Millisecond, AnnounceEvery: time.Millisecond, Drain: drain,
 		Logger: slog.New(slog.NewTextHandler(lockedWriter{w: &logs, mu: &logsMu}, nil)),
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -115,7 +115,7 @@ func TestLocal_LogsARefusedKeyOnceAMinuteNamingItsVariable(t *testing.T) {
 	// Given a runner, not draining, whose every take and announcement after the first is refused for its key
 	jobs := &failingJobs{fail: fmt.Errorf("%w: %w: answered 401", runner.ErrCallRefused, runner.ErrWrongKey)}
 	clock := &fakeClock{now: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
-	logged, returned, _ := failingRunner(t, jobs, clock)
+	logged, returned, _ := failingRunner(t, jobs, clock, nil)
 
 	// When every loop tries many times within a minute, and then again after a minute passed on its clock
 	waitUntil(t, "many refused tries", jobs.triedAtLeast(20, [3]int{}))
@@ -144,11 +144,36 @@ func TestLocal_LogsARefusedKeyOnceAMinuteNamingItsVariable(t *testing.T) {
 	}
 }
 
+func TestLocal_DrainDoesNotLogARefusedKeyAgainWithinAMinute(t *testing.T) {
+	// Given a runner that logged within this minute that the engine refused its key
+	jobs := &failingJobs{fail: fmt.Errorf("%w: %w: answered 401", runner.ErrCallRefused, runner.ErrWrongKey)}
+	clock := &fakeClock{now: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	drain := make(chan struct{})
+	logged, returned, _ := failingRunner(t, jobs, clock, drain)
+	waitUntil(t, "the logged refusal", func() bool { return strings.Contains(logged(), "SCHEMATICX_RUNNER_KEY") })
+
+	// When it drains and the engine refuses its key again
+	close(drain)
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Fatalf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+
+	// Then the log still has one line of the refusal
+	if n := strings.Count(logged(), "SCHEMATICX_RUNNER_KEY"); n != 1 {
+		t.Errorf("lines naming SCHEMATICX_RUNNER_KEY = %d, want 1; log:\n%s", n, logged())
+	}
+}
+
 func TestLocal_LogsEveryFailureThatIsNotARefusedKey(t *testing.T) {
 	// Given a runner whose every take and announcement after the first fails as the engine is away
 	jobs := &failingJobs{fail: errors.New("connection refused")}
 	clock := &fakeClock{now: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
-	logged, returned, cancel := failingRunner(t, jobs, clock)
+	logged, returned, cancel := failingRunner(t, jobs, clock, nil)
 
 	// When every loop tries several times within a minute
 	// Seven tries give five logged failures: the first announcement succeeds and the last try may not be logged yet.

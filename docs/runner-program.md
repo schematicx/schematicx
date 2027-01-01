@@ -79,8 +79,8 @@ The held reports are for memory and size only: a runner that starts again clears
 
 When the engine refuses the runner's key (a 401 answer) while the runner is not stopping, the runner goes on trying, as
 the engine may be started again with its key. It logs the refusal once, naming `SCHEMATICX_RUNNER_KEY`, and then at
-most once a minute, also across separate refusals, instead of a line for each failed take, announcement and extension.
-A running agent is stopped once one of its reports is refused this way.
+most once a minute, also across separate refusals and a drain that meets one, instead of a line for each failed take,
+announcement and extension. A running agent is stopped once one of its reports is refused this way.
 
 ## What the agents do not get
 

@@ -345,7 +345,8 @@ func (l *Local) drain(takingCtx context.Context, stopTaking func(), stopAll cont
 		}
 		switch {
 		case errors.Is(err, ErrWrongKey):
-			l.logger().Error("the engine refused "+l.keyName()+"; stopping the running agents and the runner", "err", err)
+			l.keyRefused(err)
+			l.logger().Info("stopping the running agents and the runner")
 			stopAll(fmt.Errorf("drain runner %s: %w", l.holder(), err))
 			stopTaking()
 			return
