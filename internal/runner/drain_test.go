@@ -384,6 +384,48 @@ func TestLocal_DrainWithNoTurnEndsWhenTheEngineRefusesTheKey(t *testing.T) {
 	}
 }
 
+// heldThenRefusingJobs is keyRefusingJobs at an engine that never answers the announcement without draining.
+type heldThenRefusingJobs struct {
+	*keyRefusingJobs
+	announcing chan struct{}
+}
+
+func (h *heldThenRefusingJobs) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	if a.Draining {
+		return h.keyRefusingJobs.Announce(ctx, holder, a)
+	}
+	h.announcing <- struct{}{}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestLocal_DrainDuringTheFirstAnnouncementEndsWithTheRefusedKey(t *testing.T) {
+	// Given a local runner whose first announcement waits for its answer, at an engine that refuses its key once it
+	// announces itself draining
+	jobs := &heldThenRefusingJobs{
+		keyRefusingJobs: &keyRefusingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), noJob: true},
+		announcing:      make(chan struct{}, 1),
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	<-jobs.announcing
+
+	// When it drains
+	close(drain)
+
+	// Then Run returns an error of the refused key
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+}
+
 func TestLocal_DrainStopsTheRunningTurnWhenTheEngineRefusesTheKey(t *testing.T) {
 	// Given a local runner whose job of G-1's run 1 has a claude that says one and then waits until it is ended, at an
 	// engine that refuses its key once it announces itself draining

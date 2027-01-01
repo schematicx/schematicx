@@ -79,7 +79,8 @@ The held reports are for memory and size only: a runner that starts again clears
 
 When the engine refuses the runner's key (a 401 answer) while the runner is not stopping, the runner goes on trying, as
 the engine may be started again with its key. It logs the refusal once, naming `SCHEMATICX_RUNNER_KEY`, and then at
-most once a minute while the refusal lasts, instead of a line for each failed take, announcement and extension.
+most once a minute, also across separate refusals, instead of a line for each failed take, announcement and extension.
+A running agent is stopped once one of its reports is refused this way.
 
 ## What the agents do not get
 
@@ -109,11 +110,12 @@ children are killed with their process group, the turns' ends are sent to the en
 SIGTERM, such as a second `runner stop`, is logged and leaves the drain going. Either
 way every run's temporary folder is cleaned as after any turn, and no process the runner started is left.
 
-When the engine refuses the runner's key (401) during a drain, as after the engine and the gateway started again with
-another `SCHEMATICX_RUNNER_KEY`, the runner stops waiting: the engine takes no report, extension or end from it any
-more. It stops any running agents at once, as a second Ctrl-C does, and their runs fail at the engine when their leases
-pass. Then it exits 1, saying that the engine refused the key in `SCHEMATICX_RUNNER_KEY`, and lets go of the lock. An
-engine that is only away, unreachable or answering 5xx, is still waited for.
+When the engine refuses the runner's key (401) during a drain, also on that first draining announcement, as after the
+engine and the gateway started again with another `SCHEMATICX_RUNNER_KEY`, the runner stops waiting: the engine takes no
+report, extension or end from it any more. It stops any running agents at once, as a second Ctrl-C does, and their runs
+fail at the engine when their leases pass. Then it exits 1, saying that the engine refused the key in
+`SCHEMATICX_RUNNER_KEY`, and lets go of the lock. An engine that is only away, unreachable or answering 5xx, is still
+waited for.
 
 `runner stop` does the first Ctrl-C for a runner in another terminal: it reads the pid from the folder's
 `.runner.lock`, sends it SIGTERM, and waits until the runner has let go of the lock, printing that it stopped. `--dir`

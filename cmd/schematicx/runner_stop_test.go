@@ -310,12 +310,15 @@ func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) 
 	// Given a runner with no agent, started as runner start is, at a gateway that takes its first announcement and then
 	// refuses its key on every call
 	t.Setenv(runnerKeyEnv, "the-old-key")
-	var announced atomic.Bool
+	var announced, taking atomic.Bool
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		if r.URL.Path == runner.ProtocolPath+"announce" && announced.CompareAndSwap(false, true) {
 			w.WriteHeader(http.StatusOK)
 			return
+		}
+		if r.URL.Path == runner.ProtocolPath+"jobs/take" {
+			taking.Store(true)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -336,9 +339,9 @@ func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) 
 		code := runnerStart(opts, &errOut, slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
 		exited <- runnerResult{code: code, stderr: errOut.String()}
 	}()
-	for deadline := time.Now().Add(10 * time.Second); !announced.Load(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !taking.Load(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the runner did not announce itself")
+			t.Fatal("the runner did not ask for a job")
 		}
 	}
 
@@ -374,4 +377,28 @@ func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) 
 		t.Fatalf("lock the runner's folder again: %v", err)
 	}
 	unlock()
+}
+
+func TestRunnerStart_LeavesTheGatewaysPasswordOutOfTheRefusedKeysMessage(t *testing.T) {
+	// Given a gateway that refuses the runner's key, at an address with a user and a password
+	t.Setenv(runnerKeyEnv, "the-old-key")
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(gw.Close)
+	host := strings.TrimPrefix(gw.URL, "http://")
+	opts := runnerOptions{dir: t.TempDir(), gateway: "http://operator:hunter2@" + host, name: "laptop", maxAgents: 1}
+
+	// When a runner starts there
+	var stderr bytes.Buffer
+	code := serveRunner(t.Context(), nil, opts, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then it exits 1 naming the gateway's host and the key's variable, without the password
+	got := stderr.String()
+	if code != 1 || !strings.Contains(got, host) || !strings.Contains(got, runnerKeyEnv) {
+		t.Errorf("runner start = %d, stderr %q; want 1 naming %s and %s", code, got, host, runnerKeyEnv)
+	}
+	if strings.Contains(got, "hunter2") {
+		t.Errorf("stderr %q holds the gateway's password", got)
+	}
 }
