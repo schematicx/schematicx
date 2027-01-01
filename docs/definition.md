@@ -51,7 +51,7 @@ starts_on:                    # what starts a work item here; any of the three
   schedule: "@hourly"         #   a cron string or macro
   repos: [owner/repo]         #   with a schedule: the repos its ticks run on; default all
   manual: true                #   Run on the page
-tools:                        # what the agent may use beyond reading
+tools:                        # the only Claude Code tools the agent has beyond reading
   - Bash
   - create_issue: { max_open: 3, approval: none, into: feature }
 next: { pass: merge, changes: build }
@@ -72,7 +72,7 @@ The prompt.
 | Key | Meaning |
 |---|---|
 | `starts_on` | Makes this a starting station. `label`: an open issue with this label and `factory:<key>` starts a work item here. `schedule`: each tick starts one, on every repo or those in `repos`. `manual`: a person can start one from the page. |
-| `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. A tool's settings follow it as a map. `<server>/<tool>` and `<server>/*` name tools of an MCP server from `mcp_servers` in the home's `config.yaml` (see [MCP server tools](#mcp-server-tools)). |
+| `tools` | The tools the agent may use. `Read`, `Grep` and `Glob` are always given, as are `report` and `finish`. The list decides which of Claude Code's tools exist for the agent: its built-in tools are passed as `--tools` as well as `--allowedTools`, so the agent has no other, whatever the user's Claude Code settings say, such as `"defaultMode": "bypassPermissions"`. A tool's settings follow it as a map. `<server>/<tool>` and `<server>/*` name tools of an MCP server from `mcp_servers` in the home's `config.yaml` (see [MCP server tools](#mcp-server-tools)). |
 | `next` | Where the work item goes when the agent finishes: one exit, or a map from outcome to exit. With a map, the agent names its outcome when it calls `finish`. An exit is a station name, `end`, or `{to, requires}`, which also sets the conditions that must hold before the work item leaves through it (see [Exits and conditions](#exits-and-conditions)). |
 | `waits_for` | After the agent finishes, wait for this before following `next`: `pr_merged`, `person_approval` or `person_reply`. `spec_pr_merged` and `spec_pr_approved` are not implemented yet, and `check` refuses them. |
 | `spawns` | Stations this station's agent may start helper agents at, and wait for: the agent gets the `spawn` and `wait` tools. They come only from `spawns`, so `check` refuses `spawn` or `wait` listed under `tools`. `check` also refuses a station that spawns itself, a target that is not a station of the factory, a target that is a wait station (it has no agent), a target listed twice, and `spawns` on a wait station. |
