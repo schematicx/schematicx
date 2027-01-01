@@ -204,8 +204,21 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 		return tracker
 	}
 	return ticket.Dispatch{Default: tracker, Routes: []ticket.Route{{
-		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site),
+		Owns: jira.IsKey, Tracker: jiraTracker(cfg, client),
 	}}}
+}
+
+// jiraTracker is the tracker of cfg's jira block reached through client, moving each project's tickets and sub-tasks
+// to the statuses the project names.
+func jiraTracker(cfg config.Config, client *gateway.Client) jira.Tracker {
+	statuses := make(map[string]map[string]string, len(cfg.Jira.Projects))
+	subTaskStatuses := make(map[string]jira.SubTaskStatuses, len(cfg.Jira.Projects))
+	for _, p := range cfg.Jira.Projects {
+		statuses[p.Key] = p.Statuses
+		subTaskStatuses[p.Key] = jira.SubTaskStatuses{Done: p.SubtaskStatuses.Done, Dropped: p.SubtaskStatuses.Dropped}
+	}
+	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site).WithStatuses(statuses).
+		WithSubTaskStatuses(subTaskStatuses)
 }
 
 // jiraComments comments on the tickets of cfg's jira block through client; nil without a jira block.
@@ -213,7 +226,7 @@ func jiraComments(cfg config.Config, client *gateway.Client) workitem.TicketComm
 	if cfg.Jira == nil {
 		return nil
 	}
-	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site)
+	return jiraTracker(cfg, client)
 }
 
 // newJiraPoller polls the projects of cfg's jira block for tickets labelled for the definition's factories, reading
@@ -232,7 +245,7 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 		repoOf[p.Key] = servedRepoName(cfg, p.Repo)
 	}
 	return &workitem.Poller{
-		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
+		Tracker: jiraTracker(cfg, client), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
 		Store: s, Definition: def, Repos: projects,
 		RepoOf: repoOf, WritesOf: jira.TrackerName, Comments: jiraComments(cfg, client), Interval: opts.pollInterval,
 		Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
@@ -693,7 +706,7 @@ func (n *newConns) closeAll() {
 func readThroughGateway(workItems *httpapi.WorkItems, cfg config.Config, identities []string, reads *gateway.Client) {
 	workItems.Pulls = reads
 	workItems.Editor = factoryedit.New(cfg.Definition, servedRepos(cfg), identities, outsideReviewerNames(cfg),
-		mcpServerNames(cfg), "", reads)
+		mcpServerNames(cfg), jiraStatusStations(cfg), "", reads)
 }
 
 // later is a handler served by *h once ready is closed, which must happen after *h is set.
@@ -733,7 +746,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			return 2
 		}
 	} else if _, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
-		outsideReviewerNames(cfg), mcpServerNames(cfg), logger); err != nil {
+		outsideReviewerNames(cfg), mcpServerNames(cfg), jiraStatusStations(cfg), logger); err != nil {
 		// The gateway of the program's own announces config.yaml's identities, so the definition is checked before
 		// anything listens.
 		printDefinitionError(stderr, cfg.Definition, err)
@@ -858,7 +871,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		return 1
 	}
 	def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), settings.Identities, outsideReviewerNames(cfg),
-		mcpServerNames(cfg), logger)
+		mcpServerNames(cfg), jiraStatusStations(cfg), logger)
 	if err != nil {
 		_ = listener.Close()
 		printDefinitionError(stderr, cfg.Definition, err)

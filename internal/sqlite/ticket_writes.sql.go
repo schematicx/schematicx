@@ -62,13 +62,17 @@ func (q *Queries) AddTicketPullRequestForRun(ctx context.Context, arg AddTicketP
 }
 
 const addTicketStateWrite = `-- name: AddTicketStateWrite :exec
-INSERT OR IGNORE INTO ticket_writes (work_item_id, kind, state, created_at)
-SELECT id, 'state', ?1, ?2 FROM work_items
-WHERE letter = ?3 AND number = ?4
+INSERT OR IGNORE INTO ticket_writes (work_item_id, kind, state, station, created_at)
+SELECT w.id, 'state', ?1, ?2, ?3 FROM work_items w
+WHERE w.letter = ?4 AND w.number = ?5 AND NOT EXISTS (
+    SELECT 1 FROM ticket_writes l
+    WHERE l.id = (SELECT MAX(m.id) FROM ticket_writes m WHERE m.work_item_id = w.id AND m.kind = 'state')
+        AND l.state = ?1 AND l.station = ?2)
 `
 
 type AddTicketStateWriteParams struct {
 	State     string
+	Station   string
 	CreatedAt string
 	Letter    string
 	Number    int64
@@ -77,11 +81,37 @@ type AddTicketStateWriteParams struct {
 func (q *Queries) AddTicketStateWrite(ctx context.Context, arg AddTicketStateWriteParams) error {
 	_, err := q.db.ExecContext(ctx, addTicketStateWrite,
 		arg.State,
+		arg.Station,
 		arg.CreatedAt,
 		arg.Letter,
 		arg.Number,
 	)
 	return err
+}
+
+const jiraWorkItemOfRun = `-- name: JiraWorkItemOfRun :one
+SELECT w.letter, w.number
+FROM runs r
+JOIN work_items w ON w.id = r.work_item_id
+JOIN tickets t ON t.id = w.ticket_id
+WHERE r.id = ?1 AND t.tracker = ?2
+`
+
+type JiraWorkItemOfRunParams struct {
+	RunID   int64
+	Tracker string
+}
+
+type JiraWorkItemOfRunRow struct {
+	Letter string
+	Number int64
+}
+
+func (q *Queries) JiraWorkItemOfRun(ctx context.Context, arg JiraWorkItemOfRunParams) (JiraWorkItemOfRunRow, error) {
+	row := q.db.QueryRowContext(ctx, jiraWorkItemOfRun, arg.RunID, arg.Tracker)
+	var i JiraWorkItemOfRunRow
+	err := row.Scan(&i.Letter, &i.Number)
+	return i, err
 }
 
 const markTicketWriteSent = `-- name: MarkTicketWriteSent :execrows
@@ -97,7 +127,7 @@ func (q *Queries) MarkTicketWriteSent(ctx context.Context, id int64) (int64, err
 }
 
 const pendingTicketWrites = `-- name: PendingTicketWrites :many
-SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
+SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.station, tw.text, tw.created_at, tw.status,
     tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
@@ -114,6 +144,7 @@ type PendingTicketWritesRow struct {
 	TicketKey        string
 	Kind             string
 	State            string
+	Station          string
 	Text             string
 	CreatedAt        string
 	Status           string
@@ -142,6 +173,7 @@ func (q *Queries) PendingTicketWrites(ctx context.Context, tracker string) ([]Pe
 			&i.TicketKey,
 			&i.Kind,
 			&i.State,
+			&i.Station,
 			&i.Text,
 			&i.CreatedAt,
 			&i.Status,
@@ -171,7 +203,7 @@ FROM (
     SELECT w.id, w.letter, w.number, w.repo, p.number AS pr_number, p.url AS pr_url,
         CAST(NOT EXISTS (SELECT 1 FROM ticket_writes c
             WHERE c.work_item_id = w.id AND c.kind = 'comment' AND c.link = p.url) AS INTEGER) AS needs_comment,
-        CAST(p.next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
+        CAST(w.ended = 1 AND p.next_read <= ?1 AND NOT EXISTS (SELECT 1 FROM ticket_writes d
             WHERE d.work_item_id = w.id AND d.kind = 'state' AND d.state = 'done') AS INTEGER) AS needs_done
     FROM ticket_pull_requests p
     JOIN work_items w ON w.id = p.work_item_id
@@ -300,7 +332,7 @@ func (q *Queries) SetTicketWriteOutcome(ctx context.Context, arg SetTicketWriteO
 }
 
 const ticketCommentWrite = `-- name: TicketCommentWrite :one
-SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
+SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.station, tw.text, tw.created_at, tw.status,
     tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
@@ -322,6 +354,7 @@ type TicketCommentWriteRow struct {
 	TicketKey        string
 	Kind             string
 	State            string
+	Station          string
 	Text             string
 	CreatedAt        string
 	Status           string
@@ -344,6 +377,7 @@ func (q *Queries) TicketCommentWrite(ctx context.Context, arg TicketCommentWrite
 		&i.TicketKey,
 		&i.Kind,
 		&i.State,
+		&i.Station,
 		&i.Text,
 		&i.CreatedAt,
 		&i.Status,
@@ -358,18 +392,22 @@ func (q *Queries) TicketCommentWrite(ctx context.Context, arg TicketCommentWrite
 }
 
 const ticketStateWrite = `-- name: TicketStateWrite :one
-SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.text, tw.created_at, tw.status,
+SELECT tw.id, w.letter, w.number, t.tracker, t.key AS ticket_key, tw.kind, tw.state, tw.station, tw.text, tw.created_at, tw.status,
     tw.attempts, tw.last_error, tw.sent, tw.tracker_comment_id, tw.link, tw.next_try
 FROM ticket_writes tw
 JOIN work_items w ON w.id = tw.work_item_id
 JOIN tickets t ON t.id = w.ticket_id
 WHERE w.letter = ?1 AND w.number = ?2 AND tw.kind = 'state' AND tw.state = ?3
+    AND (tw.state = 'done' OR tw.station = ?4)
+ORDER BY tw.id DESC
+LIMIT 1
 `
 
 type TicketStateWriteParams struct {
-	Letter string
-	Number int64
-	State  string
+	Letter  string
+	Number  int64
+	State   string
+	Station string
 }
 
 type TicketStateWriteRow struct {
@@ -380,6 +418,7 @@ type TicketStateWriteRow struct {
 	TicketKey        string
 	Kind             string
 	State            string
+	Station          string
 	Text             string
 	CreatedAt        string
 	Status           string
@@ -392,7 +431,12 @@ type TicketStateWriteRow struct {
 }
 
 func (q *Queries) TicketStateWrite(ctx context.Context, arg TicketStateWriteParams) (TicketStateWriteRow, error) {
-	row := q.db.QueryRowContext(ctx, ticketStateWrite, arg.Letter, arg.Number, arg.State)
+	row := q.db.QueryRowContext(ctx, ticketStateWrite,
+		arg.Letter,
+		arg.Number,
+		arg.State,
+		arg.Station,
+	)
 	var i TicketStateWriteRow
 	err := row.Scan(
 		&i.ID,
@@ -402,6 +446,7 @@ func (q *Queries) TicketStateWrite(ctx context.Context, arg TicketStateWritePara
 		&i.TicketKey,
 		&i.Kind,
 		&i.State,
+		&i.Station,
 		&i.Text,
 		&i.CreatedAt,
 		&i.Status,

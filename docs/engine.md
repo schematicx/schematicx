@@ -150,8 +150,8 @@ A tracker does these operations:
 - **Read**: read one ticket as the tracker has it now.
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
-  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to In
-  progress and Done, never back ([Jira](#jira)).
+  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to the
+  status its project's `statuses` names for the station its work item arrives at ([Jira](#jira)).
 - **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
   looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
@@ -174,18 +174,20 @@ key (`ABC-13`). A work item whose ticket key has neither form gets a refusal fro
 tracker's keys don't name sub-tasks by number.
 
 A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
-instead. A Jira workflow may offer done only from In Progress, so a merged Jira sub-task takes a status named Done, else
-any done-category one not named Won't Do, Cancelled or Canceled. Without such a move it is set in progress and then done
-in the same order, and only then does it take one named so. When there is still no move to done, it stays there, and the
-agent is told that it is still open in the tracker. `skip_subissue` comments the reason, then sets the sub-task done as
-not planned; Jira takes a done-category status named Won't Do, else Cancelled or Canceled, else any done one, by way of
-In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) or the workflow offers no move to done
-(`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
+instead. A Jira sub-task moves only to the statuses its project's `subtask_statuses` names ([Jira](#jira)): `done` when
+its part is merged, `dropped` when it is skipped, each in one move; without the name it stays where it is, and one in
+Jira's done category is never moved. When the workflow offers no move to the named status, it stays where it is and
+the agent is told that it is still open in the tracker, naming the status wanted and the ones offered.
+`skip_subissue` comments the reason, then sets the sub-task done as not planned. When the tracker cannot set states
+(`ErrUnsupported`), the workflow offers no move to the status (`ErrNoFittingMove`), or a Jira project names no
+`dropped` status, the skip is still recorded, with `left_open` in its `subissue` entry, and answered as skipped but
 still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits for it, in this run and
 the work item's later ones. Any other failure to close refuses the skip and records nothing, so it can be tried again.
+A Jira sub-task's progress is the factory's own record: one with a `merged` or `skipped` entry counts as merged or
+skipped whatever Jira shows, so an open sub-task in Jira never holds `finish` back or shows wrong on the page.
 When the merged work item ends, a sub-task a run recorded skipped that is still open is set done as not planned, the
-other open ones as completed, both by way of In Progress too. When the store cannot be read for what was skipped, that
-is logged and all of them are set done as completed.
+other open ones as completed. When the store cannot be read for what was skipped, that is logged and all of them are
+set done as completed.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
@@ -227,7 +229,14 @@ jira:
   is named in the client when Jira refuses the access. `schematicx runner start` reads no settings and hides only
   `JIRA_AUTHORIZATION` from its agents, so keep a variable of another name out of the runner's environment.
 - `projects` (at least one) are the projects polled, each with its `key`, such as `ABC` (a capital letter, then
-  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once.
+  capitals, digits or `_`), and the `repo`, as `owner/repo`, that `repos` must list. A project is listed once. Its
+  optional `statuses` maps station keys to the name of a status as Jira shows it, such as
+  `{ build: In Progress, review: In Review, end: Ready for QA }`; an empty name is refused. Without `statuses` no
+  ticket of the project is moved. Its optional `subtask_statuses` names the status a sub-task moves to when its part is
+  merged (`done`) and when it is skipped (`dropped`), such as `{ done: Done, dropped: Won't Do }`; another key and an
+  empty name are refused. A sub-task whose status is not named stays where it is.
+  A station key in `statuses` that no factory has is refused at start and by `schematicx check`, and a reload or an
+  edit that leaves one without its station is not taken.
 - `trusted_account_ids` are the Jira accountIds whose labels start work; none when left out.
 
 A ticket starts work the way a GitHub issue does, with two labels: `factory:<key>` names the factory, and the
@@ -247,24 +256,26 @@ rejects shows there too, while the other projects are still polled.
 
 The engine writes two things to a Jira ticket, through the gateway ([gateway.md](gateway.md#jira)):
 
-- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and once its PR
-  is merged, to one of category Done, with or without a merge station and also while the work item is still at a later
-  station, such as one that verifies the merge. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
-  rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
-  every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
-  ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
-  the one to a status named In Progress or Done, or else the first, which for Done is the first to a status not named
-  Won't Do, Cancelled or Canceled if there is any; when Jira refuses one with a 400, the next fitting one in the same
-  order. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
-  only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
-  is.
+- **Its status.** Each time its work item arrives at a station, when it is admitted and also when it comes back, as
+  from review to build, the ticket moves to the status its project's `statuses` names for that station's key. A station
+  the map leaves out moves nothing, and a project without `statuses` moves no ticket, while the PR's link is still
+  commented. `end` counts only once the work item has ended and its PR is merged, with or without a merge station;
+  a work item that reaches end without a merged PR does not move its ticket there. The PR is read when the work item
+  ends (`closeOutOnEnd`) and after that in the poll rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
+  every hour once it is closed without a merge, since it can be reopened. Each move takes the transition the ticket's
+  workflow offers from where it is to a status of that name (in any case) that asks for no field; when Jira refuses it
+  with a 400, the next such one. A ticket already in that status is left, and one in Jira's done category, as where a
+  person moved it, is never moved out of it. When the workflow offers no such move, only one that asks for a field, or
+  none that Jira takes, that is logged once as a warning naming the ticket, the status wanted and the statuses offered;
+  the write is given up, the ticket stays where it is and the work item goes on.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
   comment was never kept, as after a stop between the two, has it kept at the next poll round, to be sent like any other
   write. Every PR stored for a work item counts, also one another PR replaced. A PR the engine never stored, because
   GitHub's answer to its creation was lost, and that was merged before the next `open_pr` gets no comment and does not
   move the ticket.
 
-The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
+The move for the station a work item is admitted at is stored together with the work item, so a stop right after the
+admission does not lose it.
 
 The admission, `open_pr` or merge that makes a write only keeps it in the store and goes on, without waiting for Jira. A
 loop of its own, beside the polls, looks for pending writes every poll interval and sends those that are due one after
@@ -273,8 +284,9 @@ round can delay it beyond the poll interval. A write Jira did not take, such as 
 want of a permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round.
 After the fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
 
-Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
-for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
+Only a kept write is sent. The move to a station's status is kept in the same transaction as the work item's move there,
+so a stop in between does not lose it. A ticket's moves are made in order, so the move to `end`'s status waits for a pending earlier
+one; a failing comment holds back no move. A comment whose answer was lost is looked for on the
 ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
 deleted during that look, it is looked for again at a later try instead of being sent.
 
@@ -292,7 +304,9 @@ by its key. The
 `subissue` entries of a Jira sub-task carry its `key` and `url`. Two tickets cannot get sub-tasks, and
 `create_subissue` answers why, creating nothing and letting the run finish without sub-issues: one of a project without a sub-task issue type, and one that is itself
 a sub-task. The gateway's account creates the sub-tasks, so a label it puts on one starts no work, as with any ticket
-([Jira](#jira)); one a trusted account adds does.
+([Jira](#jira)); one a trusted account adds does. A sub-task moves only to its project's `subtask_statuses`, in one move
+like a ticket's and never out of Jira's done category; without them no sub-task is moved. The factory's own record
+of a part, not the sub-task's status, tells whether it is merged or skipped.
 
 Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`),

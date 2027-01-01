@@ -437,6 +437,59 @@ func TestStart_RefusesAScheduleOnARepoItDoesNotServe(t *testing.T) {
 	}
 }
 
+func serveHomeWithJiraStatuses(t *testing.T, statuses string) (code int, stderr string, listened bool) {
+	t.Helper()
+	home := t.TempDir()
+	mustInit(t, "--home", home, "--repo", t.TempDir(), "--github", "acme/widgets", "--yes")
+	f, err := os.OpenFile(filepath.Join(home, "config.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("jira:\n  site: https://acme.atlassian.net\n  projects:\n" +
+		"    - { key: ABC, repo: acme/widgets, statuses: " + statuses + " }\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := func(string) (net.Listener, error) {
+		listened = true
+		return nil, net.ErrClosed
+	}
+	var out, errOut bytes.Buffer
+	code = serveHome(t.Context(), startOptions{home: home}, listen, &out, &errOut,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return code, errOut.String(), listened
+}
+
+func TestStart_RefusesAJiraStatusForAStationNoFactoryHasWithoutListening(t *testing.T) {
+	// Given a home whose jira project ABC names reviw, a station the minimal factory does not have
+
+	// When serving the home
+	code, stderr, listened := serveHomeWithJiraStatuses(t, "{ answer: In Progress, reviw: In Review }")
+
+	// Then it returns 2 naming the project and reviw, and never listens
+	if code != 2 || !strings.Contains(stderr, "project ABC") || !strings.Contains(stderr, "reviw") {
+		t.Errorf("serveHome = %d, stderr %q; want 2 naming ABC and reviw", code, stderr)
+	}
+	if listened {
+		t.Error("serveHome listened despite the unknown station")
+	}
+}
+
+func TestStart_TakesJiraStatusesForTheFactorysStationsAndEnd(t *testing.T) {
+	// Given a home whose jira project ABC names answer, the minimal factory's station, and end
+
+	// When serving the home
+	_, stderr, listened := serveHomeWithJiraStatuses(t, "{ answer: In Progress, end: Done }")
+
+	// Then it goes on to listen
+	if !listened {
+		t.Errorf("serveHome did not listen; stderr %q", stderr)
+	}
+}
+
 func TestWorkItemsSettings_TakesTheReposAndTheFirstLabelOfTheFirstFactoryByKey(t *testing.T) {
 	// Given two repos and two factories out of key order, the first by key labelling only its second station
 	cfg := config.Config{Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
@@ -1184,7 +1237,7 @@ func gatewayReads(t *testing.T, dir string) (httpapi.WorkItems, func()) {
 	})
 	t.Cleanup(stopOnce)
 	cfg := config.Config{Definition: dir, Repos: []config.Repo{{GitHub: "acme/widgets"}, {GitHub: "acme/gadgets"}}}
-	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, nil, logger)
+	def, err := definition.NewHolder(dir, servedRepos(cfg), nil, nil, nil, nil, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

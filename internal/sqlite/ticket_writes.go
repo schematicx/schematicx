@@ -2,15 +2,19 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
 
-// AddTicketStateWrite keeps a pending write of state to the ticket of the work item letter-number, made at at, unless
-// one for that state is kept already, and returns the kept write, whatever its status.
-func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State, at time.Time,
+// AddTicketStateWrite keeps a pending write of state, for the ticket's status at station, to the ticket of the work item
+// letter-number, made at at, and returns the kept write, whatever its status. A done write is kept once per work item;
+// another is not kept when the work item's latest state write is of the same state and station.
+func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State,
+	station string, at time.Time,
 ) (factory.TicketWrite, error) {
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -18,11 +22,14 @@ func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number i
 	}
 	q := New(tx)
 	err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
-		State: string(state), CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter, Number: int64(number),
+		State: string(state), Station: station, CreatedAt: at.UTC().Format(time.RFC3339), Letter: letter,
+		Number: int64(number),
 	})
 	var row TicketStateWriteRow
 	if err == nil {
-		row, err = q.TicketStateWrite(ctx, TicketStateWriteParams{Letter: letter, Number: int64(number), State: string(state)})
+		row, err = q.TicketStateWrite(ctx, TicketStateWriteParams{
+			Letter: letter, Number: int64(number), State: string(state), Station: station,
+		})
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -32,6 +39,25 @@ func (s *Store) AddTicketStateWrite(ctx context.Context, letter string, number i
 		return factory.TicketWrite{}, fmt.Errorf("keep the %s write of %s: %w", state, factory.Ref(letter, number), err)
 	}
 	return ticketWrite(PendingTicketWritesRow(row))
+}
+
+// keepJiraArrival keeps the in progress write for station of the Jira ticket of run runID's work item, in the
+// transaction of the move there, so that no stop between the two loses it; a work item without one keeps none.
+func keepJiraArrival(ctx context.Context, q *Queries, runID int64, station string, at time.Time) error {
+	w, err := q.JiraWorkItemOfRun(ctx, JiraWorkItemOfRunParams{RunID: runID, Tracker: factory.JiraTracker})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil {
+		err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
+			State: string(factory.InProgress), Station: station, CreatedAt: formatTime(at), Letter: w.Letter,
+			Number: w.Number,
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("keep the ticket's write: %w", err)
+	}
+	return nil
 }
 
 // AddTicketCommentWrite keeps a pending comment of text, about link, on the ticket of the work item letter-number,
@@ -124,7 +150,8 @@ func (s *Store) SetTicketWriteOutcome(ctx context.Context, id int64, status fact
 }
 
 // PullRequestsMissingTicketWrites returns every PR work items from tracker's tickets ever had that lacks a write to the ticket:
-// the comment with the PR's link, or, when the PR's next read is due at now, the move to done, oldest work item first.
+// the comment with the PR's link, or, when the work item has ended and the PR's next read is due at now, the move to done,
+// oldest work item first.
 func (s *Store) PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) (
 	[]factory.TicketPullRequest, error,
 ) {
@@ -169,7 +196,7 @@ func ticketWrite(row PendingTicketWritesRow) (factory.TicketWrite, error) {
 	}
 	return factory.TicketWrite{
 		ID: row.ID, Letter: row.Letter, Number: int(row.Number), Tracker: row.Tracker, Ticket: row.TicketKey,
-		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Text: row.Text, CreatedAt: created,
+		Kind: factory.TicketWriteKind(row.Kind), State: factory.State(row.State), Station: row.Station, Text: row.Text, CreatedAt: created,
 		Status: factory.TicketWriteStatus(row.Status), Attempts: int(row.Attempts), LastError: row.LastError,
 		Sent: row.Sent != 0, TrackerCommentID: row.TrackerCommentID, Link: row.Link,
 		NextTry: nextTry,

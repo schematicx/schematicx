@@ -50,7 +50,7 @@ type Store interface {
 	// TicketWrites keeps the writes to Jira tickets until Jira takes them.
 	workitem.TicketWrites
 	// PullRequestsMissingTicketWrites returns every PR work items from tracker's tickets ever had that lacks the
-	// comment with the PR's link or, when the PR's next read is due at now, the move to done.
+	// comment with the PR's link or, when the work item has ended and the PR's next read is due at now, the move to done.
 	PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) ([]factory.TicketPullRequest,
 		error)
 	// SetPullRequestNextRead keeps that PR pr of the work item letter-number is read again at next, not before.
@@ -2576,8 +2576,12 @@ func (r *Engine) station(w factory.WorkItem) (factory.Factory, factory.Station, 
 }
 
 // moveTicket sets w's ticket in progress, moved from its station to station to; at End it also hands on the trigger
-// that admitted w at its start station, to be taken off the ticket. The ticket is closed only by closeOutOnEnd.
+// that admitted w at its start station, to be taken off the ticket. The ticket is closed only by closeOutOnEnd. A Jira
+// ticket's move is kept by the store with the work item's.
 func (r *Engine) moveTicket(ctx context.Context, w factory.WorkItem, to string) {
+	if w.Ticket.JiraKey() != "" {
+		return
+	}
 	change := ticket.StateChange{State: factory.InProgress, Factory: w.Factory, From: w.Station, To: to}
 	if to == factory.End && w.StartStation != "" {
 		if _, st, found := r.findStation(w.Factory, w.StartStation); found {

@@ -33,7 +33,7 @@ func write(t *testing.T, path, content string) {
 
 func holder(t *testing.T, dir string, logs *bytes.Buffer) *definition.Holder {
 	t.Helper()
-	h, err := definition.NewHolder(dir, nil, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
+	h, err := definition.NewHolder(dir, nil, nil, nil, nil, nil, slog.New(slog.NewTextHandler(logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestNewHolder_RefusesAFolderWithProblems(t *testing.T) {
 	write(t, station, "---\nstarts_on: { label: ready }\nnext: missing\n---\nAnswer.\n")
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, nil, nil, nil, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, nil, nil, nil, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the missing station
 	if err == nil || !strings.Contains(err.Error(), "missing") {
@@ -244,7 +244,7 @@ func TestNewHolder_RefusesAPostsAsNamingAnIdentityConfigDoesNotHave(t *testing.T
 	write(t, station, vegaStation)
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the station and the identity
 	if err == nil || !strings.Contains(err.Error(), "answer") || !strings.Contains(err.Error(), "vega") {
@@ -258,7 +258,7 @@ func TestNewHolder_TakesAPostsAsNamingAnIdentityConfigHas(t *testing.T) {
 	write(t, station, vegaStation)
 
 	// When holding it
-	h, err := definition.NewHolder(dir, nil, []string{"vega"}, nil, nil, slog.New(slog.DiscardHandler))
+	h, err := definition.NewHolder(dir, nil, []string{"vega"}, nil, nil, nil, slog.New(slog.DiscardHandler))
 	// Then it holds the station posting as vega
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
@@ -272,7 +272,7 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAPostsAsNamesAnUnknownIdenti
 	// Given a holder of the minimal example, with config naming only altair
 	dir, station := minimalCopy(t)
 	var logs bytes.Buffer
-	h, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := definition.NewHolder(dir, nil, []string{"altair"}, nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestNewHolder_RefusesAToolOfAnMCPServerConfigDoesNotName(t *testing.T) {
 	write(t, station, awsStation)
 
 	// When holding it
-	_, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.DiscardHandler))
+	_, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, nil, slog.New(slog.DiscardHandler))
 
 	// Then it is refused naming the station and the server
 	if err == nil || !strings.Contains(err.Error(), "station answer") || !strings.Contains(err.Error(), "MCP server aws") {
@@ -311,7 +311,7 @@ func TestHolderReload_KeepsTheLastGoodDefinitionWhenAToolNamesAnUnknownMCPServer
 	// Given a holder of the minimal example, with config naming only sentry
 	dir, station := minimalCopy(t)
 	var logs bytes.Buffer
-	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.NewTextHandler(&logs, nil)))
+	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestHolderSetMCPServers_TakesADefinitionRefusedForAnUnknownServerOnceConfig
 	// Given a holder of the minimal example with config naming only sentry, whose station was changed to use a tool of
 	// aws and refused on the next pass
 	dir, station := minimalCopy(t)
-	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, slog.New(slog.DiscardHandler))
+	h, err := definition.NewHolder(dir, nil, nil, nil, []string{"sentry"}, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("NewHolder: %v", err)
 	}
@@ -349,5 +349,44 @@ func TestHolderSetMCPServers_TakesADefinitionRefusedForAnUnknownServerOnceConfig
 	// Then the holder takes the station that uses aws
 	if got := answerPrompt(h); got != "Answer briefly.\n" {
 		t.Errorf("prompt = %q, want the changed station's", got)
+	}
+}
+
+func TestNewHolder_RefusesAJiraStatusForAStationNoFactoryHas(t *testing.T) {
+	// Given the minimal example, whose only station is answer, and a Jira project naming a status for review
+	dir, _ := minimalCopy(t)
+
+	// When holding it
+	_, err := definition.NewHolder(dir, nil, nil, nil, nil, map[string][]string{"ABC": {"review"}},
+		slog.New(slog.DiscardHandler))
+
+	// Then it is refused naming the project and the station
+	if err == nil || !strings.Contains(err.Error(), "project ABC names station review") {
+		t.Fatalf("err = %v, want a problem naming project ABC and station review", err)
+	}
+}
+
+func TestHolderReload_KeepsTheLastGoodDefinitionWhenAStationAJiraStatusNamesIsRenamed(t *testing.T) {
+	// Given a holder of the minimal example, with a Jira project naming a status for its station answer
+	dir, station := minimalCopy(t)
+	var logs bytes.Buffer
+	h, err := definition.NewHolder(dir, nil, nil, nil, nil, map[string][]string{"ABC": {"answer"}},
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatalf("NewHolder: %v", err)
+	}
+
+	// When answer is renamed to reply and the holder reloads
+	if err := os.Rename(station, filepath.Join(filepath.Dir(station), "reply.md")); err != nil {
+		t.Fatal(err)
+	}
+	h.Reload()
+
+	// Then it keeps the station answer and logs the problem naming it
+	if got := h.Current().Factories[0].Stations[0].Name; got != "answer" {
+		t.Errorf("station = %q, want answer", got)
+	}
+	if !strings.Contains(logs.String(), "not reloaded:") || !strings.Contains(logs.String(), "names station answer") {
+		t.Errorf("logs = %q, want a not reloaded line naming station answer", logs.String())
 	}
 }

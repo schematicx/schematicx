@@ -23,6 +23,7 @@ type Holder struct {
 	outside    []string
 	// mcpServers is guarded by mu once the holder is made.
 	mcpServers []string
+	jira       map[string][]string
 	logger     *slog.Logger
 
 	current atomic.Pointer[factory.Definition]
@@ -33,14 +34,15 @@ type Holder struct {
 
 // NewHolder reads dir with Read, CheckRepos against served, the GitHub owner/repo of each served repository,
 // CheckIdentities against identities and outsideReviewers, the identity and outside reviewer names config.yaml gives,
-// and CheckMCPServers against mcpServers, its MCP server names, and holds the result; it returns the error of any of
-// them when the definition does not load. Reloads log through logger.
-func NewHolder(dir string, served, identities, outsideReviewers, mcpServers []string, logger *slog.Logger) (*Holder,
-	error,
-) {
+// CheckMCPServers against mcpServers, its MCP server names, and CheckJiraStatuses against jiraStations, the station keys
+// its Jira projects' statuses name by project, and holds the result; it returns the error of any of them when the
+// definition does not load. Reloads log through logger.
+func NewHolder(dir string, served, identities, outsideReviewers, mcpServers []string,
+	jiraStations map[string][]string, logger *slog.Logger,
+) (*Holder, error) {
 	h := &Holder{
 		dir: dir, served: served, identities: identities, outside: outsideReviewers, mcpServers: mcpServers,
-		logger: logger,
+		jira: jiraStations, logger: logger,
 	}
 	fingerprint, fingerprintErr := Fingerprint(dir)
 	def, err := h.read()
@@ -142,6 +144,9 @@ func (h *Holder) read() (factory.Definition, error) {
 		return factory.Definition{}, problems
 	}
 	if problems := CheckMCPServers(def, h.mcpServers); len(problems) > 0 {
+		return factory.Definition{}, problems
+	}
+	if problems := CheckJiraStatuses(def, h.jira); len(problems) > 0 {
 		return factory.Definition{}, problems
 	}
 	return def, nil

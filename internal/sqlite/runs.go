@@ -510,10 +510,13 @@ func (s *Store) FinishRunAndMove(ctx context.Context, runID int64, last factory.
 // moveWorkItem sets run runID's work item at station with a queued run of its next agent number there, and returns
 // the move and the work item's seq after it. At a wait station it queues nothing and holds the work item there by run
 // runID until wait.WaitFor happens, with wait.Next as its exit; the move, numbered 0, then takes the seq before the one
-// returned, which is the hold's.
+// returned, which is the hold's. It keeps the move of a Jira ticket to station's status with it.
 func moveWorkItem(ctx context.Context, q *Queries, runID int64, station string, wait factory.WaitStation, at time.Time) (
 	*factory.Move, int64, error,
 ) {
+	if err := keepJiraArrival(ctx, q, runID, station, at); err != nil {
+		return nil, 0, err
+	}
 	if wait.WaitFor != "" {
 		return moveToWaitStation(ctx, q, runID, station, wait, at)
 	}

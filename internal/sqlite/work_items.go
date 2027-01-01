@@ -69,7 +69,8 @@ func (s *Store) InsertWorkItem(ctx context.Context, w factory.WorkItem) (int, er
 	}
 	if w.Ticket.JiraKey() != "" && w.Ticket.State == factory.InProgress {
 		err = q.AddTicketStateWrite(ctx, AddTicketStateWriteParams{
-			State: string(factory.InProgress), CreatedAt: formatTime(w.CreatedAt), Letter: letter, Number: number,
+			State: string(factory.InProgress), Station: w.Station, CreatedAt: formatTime(w.CreatedAt), Letter: letter,
+			Number: number,
 		})
 		if err != nil {
 			return 0, errors.Join(fmt.Errorf("%s: keep its in progress write: %w", what, err), tx.Rollback())

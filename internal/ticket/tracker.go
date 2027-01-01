@@ -4,6 +4,8 @@ package ticket
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -18,6 +20,39 @@ var ErrNoSubTasks = errors.New("the ticket cannot get sub-tasks")
 // ErrNoFittingMove is wrapped by the error of SetState when the tracker's workflow offers the ticket no move to the
 // state that it can make by itself, such as one that asks for a field.
 var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
+
+// ErrNoStatusNamed is wrapped by the error of SetState for a sub-task whose project names no status for how its part
+// ended, which is left where it is.
+var ErrNoStatusNamed = errors.New("its project names no status for it")
+
+// NoFittingMoveError is an error wrapping ErrNoFittingMove for a ticket whose workflow offers no move, that asks for no
+// field, to the status wanted from where the ticket is.
+type NoFittingMoveError struct {
+	Ticket string
+	// Wanted is the status the ticket was to go to, and Offered the statuses its workflow offered moves to.
+	Wanted  string
+	Offered []string
+	// Refusals are the tracker's refusals of the moves that were tried, nil for none.
+	Refusals error
+}
+
+func (e *NoFittingMoveError) Error() string {
+	offered := "none"
+	if len(e.Offered) > 0 {
+		offered = strings.Join(e.Offered, ", ")
+	}
+	msg := fmt.Sprintf("move %s to %s: its workflow offers no move there that asks for no field (offered: %s)", e.Ticket,
+		e.Wanted, offered)
+	if e.Refusals != nil {
+		msg += ": " + e.Refusals.Error()
+	}
+	return msg
+}
+
+// Is reports whether target is ErrNoFittingMove.
+func (e *NoFittingMoveError) Is(target error) bool { return target == ErrNoFittingMove }
+
+func (e *NoFittingMoveError) Unwrap() error { return e.Refusals }
 
 // ErrMovedOn is wrapped by the error of StartedBy for a ticket that no longer is as Started listed it, such as one done
 // or moved to another key since; a later listing shows it as it is.
@@ -41,7 +76,8 @@ type Tracker interface {
 	// StartedBy returns, per start signal of the ticket with key, the tracker's name of whoever last gave it.
 	StartedBy(ctx context.Context, key string) (map[string]string, error)
 	// SetState sets the ticket with key to change.State, showing the move of its work item the tracker's own way. A
-	// tracker answers an error wrapping ErrUnsupported for a state it cannot show.
+	// tracker answers an error wrapping ErrUnsupported for a state it cannot show, and one wrapping ErrNoStatusNamed for
+	// a sub-task whose project names no status for change.
 	SetState(ctx context.Context, key string, change StateChange) error
 	// Newest returns a key that every sub-task of the ticket with parentKey created from now on is newer than, for
 	// NewSubTask's After; "" when the tracker has none.
@@ -152,9 +188,8 @@ type StateChange struct {
 	Trigger string
 	// Reason is why a ticket set to Done is done.
 	Reason DoneReason
-	// NoCancelledStatus leaves out a status with the tracker's usual name for dropped work, such as Jira's Won't Do; a
-	// tracker that names its statuses freely and offers only such ones answers an error wrapping ErrNoFittingMove.
-	NoCancelledStatus bool
+	// SubTask tells that the ticket is a sub-task set done for its part: merged with Completed, skipped with NotPlanned.
+	SubTask bool
 }
 
 // EndStation is the station a work item moves to when its way through its factory ends.

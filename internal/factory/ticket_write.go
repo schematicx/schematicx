@@ -12,8 +12,10 @@ type TicketWrite struct {
 	Tracker string
 	Ticket  string
 	Kind    TicketWriteKind
-	// State is what a state write sets the ticket to.
-	State State
+	// State is what a state write sets the ticket to, and Station the station its work item arrived at, whose status an
+	// in progress write moves the ticket to.
+	State   State
+	Station string
 	// Text is what a comment says, as Markdown.
 	Text string
 	// Link is what a comment is about, such as its PR's URL; a work item has one comment per link, found by it on the
@@ -63,6 +65,6 @@ type TicketPullRequest struct {
 	URL    string
 	// NeedsComment is whether no comment with the PR's link was ever kept.
 	NeedsComment bool
-	// NeedsDone is whether no move to done was ever kept and the PR is due to be read for its merge.
+	// NeedsDone is whether the work item ended, no move to done was ever kept and the PR is due to be read for its merge.
 	NeedsDone bool
 }

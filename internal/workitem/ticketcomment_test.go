@@ -47,7 +47,7 @@ func clockAt(at time.Time) func() time.Time { return func() time.Time { return a
 
 func retryJiraWrites(t *testing.T, api *jiratest.API, s *sqlite.Store) {
 	t.Helper()
-	tracker := jira.NewTracker(api, "https://example.atlassian.net")
+	tracker := jira.NewTracker(api, "https://example.atlassian.net").WithStatuses(abcStatuses)
 	if err := workitem.RetryTicketWrites(t.Context(), tracker, tracker, s, slog.New(slog.DiscardHandler),
 		jira.TrackerName, clockAt(pollTime)); err != nil {
 		t.Fatal(err)

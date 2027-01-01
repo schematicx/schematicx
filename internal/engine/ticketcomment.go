@@ -36,8 +36,8 @@ const (
 )
 
 // MirrorPullRequestsOnTickets makes the writes to Jira tickets that their work items' PRs, also replaced ones, still
-// lack: the comment with the link of a PR stored just before a restart, and the move to done once the PR is merged,
-// whether or not the work item has ended. A PR not merged yet or that could not be read is read again after unmergedPRInterval, and one
+// lack: the comment with the link of a PR stored just before a restart, and the move to done once the
+// work item has ended and the PR is merged. A PR not merged yet or that could not be read is read again after unmergedPRInterval, and one
 // closed without a merge, which can be reopened, after closedPRInterval. A failure is logged; without TicketComments, so
 // without Jira, it does nothing.
 func (r *Engine) MirrorPullRequestsOnTickets(ctx context.Context) {

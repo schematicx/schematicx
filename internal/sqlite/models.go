@@ -296,6 +296,7 @@ type TicketWrite struct {
 	Sent             int64
 	TrackerCommentID string
 	Link             string
+	Station          string
 }
 
 type VisitGrant struct {
