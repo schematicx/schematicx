@@ -93,8 +93,9 @@ arrives at that station, with `end` for once its pull request is merged, such as
 station key no factory has is refused at start and by `schematicx check`. Its optional `subtask_statuses` names the
 status a part's sub-task moves to when the part is merged and when it is skipped, such as
 `subtask_statuses: { done: Done, dropped: Won't Do }`; without it sub-tasks stay where they are. Either way the
-factory's own record of a part, not its sub-task's status, decides whether it is merged or skipped. The factory also comments each pull
-request's link on the ticket; `minimal` opens no pull request, so its tickets never reach `end`'s status.
+factory's own record of a part, not its sub-task's status, decides whether it is merged or skipped. The factory also
+comments each pull request's link on the ticket; `minimal` opens no pull request, so its tickets never reach `end`'s
+status.
 See [docs/engine.md](docs/engine.md#jira) and [docs/gateway.md](docs/gateway.md#jira).
 
 ## Agents and accounts
