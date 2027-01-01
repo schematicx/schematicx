@@ -143,7 +143,7 @@ function toChatEntry(issue: number, entry: RunEntryWire, timeZone?: string): Cha
     }
     case "subissue": {
       const { at, kind, ...subissue } = entry;
-      const text = `${SUBISSUE_VERBS[entry.action]} #${entry.number} ${entry.title}`;
+      const text = `${SUBISSUE_VERBS[entry.action]} ${entry.key ?? `#${entry.number}`} ${entry.title}`;
       return { kind, ...subissue, text, label: clockText(at, timeZone) };
     }
     case "comment":

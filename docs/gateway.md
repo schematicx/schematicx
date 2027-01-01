@@ -69,10 +69,18 @@ Besides its reads, the gateway offers the engine fixed actions on an issue, whic
   oldest first, each with its id, author's accountId and body, and how many there are in all.
 - `POST /gateway/v1/jira/issues/{key}/comments` with `{"body":{…}}`, a document in Jira's format of at most 256 KiB,
   comments on the issue and answers the comment's id.
+- `GET /gateway/v1/jira/projects/{project}/issuetypes` lists the issue types that can be created in the project, each
+  with its id, name and whether it is a sub-task type.
+- `POST /gateway/v1/jira/issues` with `{"project":"ABC","issueType":"10003","parent":"ABC-12","summary":"…",
+  "description":{…}}` creates an issue: a project key, an issue type id of digits, a parent key for a sub-task, a
+  summary of 1 to 255 characters and a document in Jira's format of at most 256 KiB. It answers the issue's id and key.
+- `POST /gateway/v1/jira/issues/{key}/blockers` with `{"blocker":"ABC-13"}` adds a Blocks link from the blocker to
+  the issue.
 
 The engine moves a ticket to a status of category In Progress when its work starts and Done once its pull request is
 merged, never back, and only by a move that asks for no field, and comments each PR's link on it once. The access's
-account needs Jira's Browse projects, Transition issues and Add comments permissions in the project.
+account needs Jira's Browse projects, Transition issues and Add comments permissions in the project, and Create issues
+and Link issues for the sub-tasks Plan creates ([engine.md](engine.md#jira)).
 
 - `site` (required) is the site's `https` address, as in the engine's `config.yaml`.
 - `token_env` names the variable holding the access; `JIRA_AUTHORIZATION` when left out. It may not start with

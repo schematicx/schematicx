@@ -2,6 +2,8 @@ package jira_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -37,6 +39,12 @@ type fakeJira struct {
 	moves []string
 	// comments are each issue's comments, oldest first.
 	comments map[string][]jira.Comment
+	// issueTypes are the issue types of every project.
+	issueTypes []jira.IssueType
+	// blocks are the Blocks links, each as the blocker's and the blocked issue's keys.
+	blocks [][2]string
+	// created are the bodies of the issues POSTed, in order.
+	created []map[string]any
 }
 
 // fakeTransition is a move of a fake workflow to status to, which asks for a field without a default when required.
@@ -64,12 +72,19 @@ func defaultWorkflow() map[string][]fakeTransition {
 
 var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory != Done AND labels = "([^"]*)"`)
 
+// The issue types of the fake's projects.
+var (
+	taskType    = jira.IssueType{ID: "10001", Name: "Task"}
+	subTaskType = jira.IssueType{ID: "10003", Name: "Sub-task", Subtask: true}
+)
+
 // newFakeJira serves a fake Jira until the test ends and returns it and its address.
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
 	f := &fakeJira{
 		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{}, comments: map[string][]jira.Comment{},
 		accounts: map[string]string{fakeAuthorization: "factory-account"}, workflow: defaultWorkflow(),
+		issueTypes: []jira.IssueType{taskType, subTaskType},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /rest/api/3/search/jql", f.search)
@@ -81,6 +96,9 @@ func newFakeJira(t *testing.T) (*fakeJira, string) {
 	mux.HandleFunc("POST /rest/api/3/issue/{key}/comment", func(w http.ResponseWriter, r *http.Request) {
 		f.addComment(w, r, f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")])
 	})
+	mux.HandleFunc("GET /rest/api/3/issue/createmeta/{project}/issuetypes", f.listIssueTypes)
+	mux.HandleFunc("POST /rest/api/3/issue", f.createIssue)
+	mux.HandleFunc("POST /rest/api/3/issueLink", f.addLink)
 	mux.HandleFunc("GET /rest/api/3/myself", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"accountId": f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")]})
 	})
@@ -105,6 +123,128 @@ func (f *fakeJira) put(issue jira.Issue, changes []jira.History) {
 	}
 	f.issues[issue.Key] = issue
 	f.changelog[issue.Key] = changes
+}
+
+// withLinks is issue with its Blocks links and its sub-tasks, each naming the other issue as it is now.
+func (f *fakeJira) withLinks(issue jira.Issue) jira.Issue {
+	linked := func(key string) *jira.LinkedIssue {
+		other := f.issues[key]
+		return &jira.LinkedIssue{ID: other.ID, Key: key, Fields: jira.LinkedFields{Summary: other.Fields.Summary, Status: other.Fields.Status}}
+	}
+	blocks := jira.LinkType{Name: "Blocks", Inward: "is blocked by", Outward: "blocks"}
+	for _, b := range f.blocks {
+		switch issue.Key {
+		case b[1]:
+			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, InwardIssue: linked(b[0])})
+		case b[0]:
+			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, OutwardIssue: linked(b[1])})
+		}
+	}
+	for _, key := range f.order {
+		fields := f.issues[key].Fields
+		if fields.Parent != nil && fields.Parent.Key == issue.Key && fields.IssueType.Subtask {
+			issue.Fields.Subtasks = append(issue.Fields.Subtasks, *linked(key))
+		}
+	}
+	return issue
+}
+
+// listIssueTypes answers the issue types of any project, a page of pageSize from startAt.
+func (f *fakeJira) listIssueTypes(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	start, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
+	end := min(start+pageSize, len(f.issueTypes))
+	writeJSON(w, map[string]any{
+		"startAt": start, "maxResults": pageSize, "total": len(f.issueTypes), "issueTypes": f.issueTypes[min(start, end):end],
+	})
+}
+
+// createIssue keeps the issue the body's fields describe, by the factory's account and numbered after the newest of its
+// project, refusing a sub-task whose parent is not in its project.
+func (f *fakeJira) createIssue(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var body struct {
+		Fields struct {
+			Project     struct{ Key string }  `json:"project"`
+			IssueType   struct{ ID string }   `json:"issuetype"`
+			Parent      *struct{ Key string } `json:"parent"`
+			Summary     string                `json:"summary"`
+			Description json.RawMessage       `json:"description"`
+		} `json:"fields"`
+	}
+	raw := map[string]any{}
+	data, _ := io.ReadAll(r.Body)
+	if json.Unmarshal(data, &body) != nil || json.Unmarshal(data, &raw) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{"The body is not JSON."}})
+		return
+	}
+	f.created = append(f.created, raw)
+	fields := body.Fields
+	i := slices.IndexFunc(f.issueTypes, func(t jira.IssueType) bool { return t.ID == fields.IssueType.ID })
+	if i < 0 || f.issueTypes[i].Subtask != (fields.Parent != nil) {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errors": map[string]string{"issuetype": "The issue type is not valid."}})
+		return
+	}
+	kind := f.issueTypes[i]
+	var parent *jira.LinkedIssue
+	if fields.Parent != nil {
+		p, ok := f.issues[fields.Parent.Key]
+		if project, _, _ := cutKey(fields.Parent.Key); !ok || project != fields.Project.Key {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"errors": map[string]string{"parent": "The parent is not valid."}})
+			return
+		}
+		parent = &jira.LinkedIssue{ID: p.ID, Key: p.Key}
+	}
+	number := 0
+	for _, key := range f.order {
+		if project, n, _ := cutKey(key); project == fields.Project.Key {
+			number = max(number, n)
+		}
+	}
+	key := fields.Project.Key + "-" + strconv.Itoa(number+1)
+	issue := jira.Issue{
+		ID: strconv.Itoa(10000 + number + 1), Key: key,
+		Fields: jira.Fields{
+			Summary: fields.Summary, Description: fields.Description, Status: toDoStatus,
+			Creator: &jira.User{AccountID: "factory-account"}, Reporter: &jira.User{AccountID: "factory-account"},
+			Created: "2026-12-02T10:00:" + fmt.Sprintf("%02d", len(f.created)) + ".000+0000", Parent: parent,
+			Project: &jira.Project{Key: fields.Project.Key}, IssueType: &kind,
+		},
+	}
+	f.order = append(f.order, key)
+	f.issues[key] = issue
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, map[string]string{"id": issue.ID, "key": key, "self": "https://example.atlassian.net/rest/api/3/issue/" + issue.ID})
+}
+
+// addLink keeps a Blocks link from the body's inward issue, the blocker, to its outward one.
+func (f *fakeJira) addLink(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var body struct {
+		Type         struct{ Name string } `json:"type"`
+		InwardIssue  struct{ Key string }  `json:"inwardIssue"`
+		OutwardIssue struct{ Key string }  `json:"outwardIssue"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Type.Name != "Blocks" {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{"The link is not valid."}})
+		return
+	}
+	for _, key := range []string{body.InwardIssue.Key, body.OutwardIssue.Key} {
+		if _, ok := f.issues[key]; !ok {
+			w.WriteHeader(http.StatusNotFound)
+			writeJSON(w, map[string]any{"errorMessages": []string{"Issue " + key + " does not exist."}})
+			return
+		}
+	}
+	f.blocks = append(f.blocks, [2]string{body.InwardIssue.Key, body.OutwardIssue.Key})
+	w.WriteHeader(http.StatusCreated)
 }
 
 func (f *fakeJira) searched() []string {
@@ -231,7 +371,7 @@ func (f *fakeJira) issue(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist or you do not have permission to see it."}})
 		return
 	}
-	writeJSON(w, issue)
+	writeJSON(w, f.withLinks(issue))
 }
 
 func (f *fakeJira) changes(w http.ResponseWriter, r *http.Request) {

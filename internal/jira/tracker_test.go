@@ -47,13 +47,10 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) trackertest.Harness {
 		tracker, fake, _ := newTracker(t)
 		return trackertest.Harness{
-			Tracker: tracker,
-			Repo:    "ABC",
-			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
-			Unsupported: []trackertest.Operation{
-				trackertest.SubTasks, trackertest.CreateSubTask, trackertest.Blockers, trackertest.AddLabel,
-				trackertest.List,
-			},
+			Tracker:     tracker,
+			Repo:        "ABC",
+			Key:         func(n int) string { return "ABC-" + strconv.Itoa(n) },
+			Unsupported: []trackertest.Operation{trackertest.AddLabel, trackertest.List},
 			Comments:    fake.commented,
 			ForwardOnly: true,
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
@@ -280,21 +277,13 @@ func TestTracker_StartedByFailsWhileTheAccessesAccountIsUnknown(t *testing.T) {
 	}
 }
 
-func TestTracker_WritesButMovesAndListsAnswerErrUnsupported(t *testing.T) {
+func TestTracker_AddLabelAndListAnswerErrUnsupported(t *testing.T) {
 	tracker, fake, _ := newTracker(t)
 	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
 	tests := []struct {
 		name string
 		call func() error
 	}{
-		{"Newest", func() error { _, err := tracker.Newest(t.Context(), "ABC-1"); return err }},
-		{"CreateSubTask", func() error {
-			_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Sub"})
-			return err
-		}},
-		{"LinkSubTask", func() error { return tracker.LinkSubTask(t.Context(), "ABC-1", "ABC-2", nil) }},
-		{"SubTasks", func() error { _, err := tracker.SubTasks(t.Context(), "ABC-1"); return err }},
-		{"Blockers", func() error { _, err := tracker.Blockers(t.Context(), "ABC-1"); return err }},
 		{"AddLabel", func() error { return tracker.AddLabel(t.Context(), "ABC-1", "done") }},
 		{"List", func() error {
 			_, err := tracker.List(t.Context(), "ABC", ticket.ListQuery{States: ticket.AnyState, Limit: 5})
@@ -537,6 +526,52 @@ func TestTracker_SetStateChoosesTheStatusNamedDoneOverAnEarlierOneOfItsCategory(
 	}
 	if diff := cmp.Diff([]string{"ABC-1 31"}, fake.moved()); diff != "" {
 		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_SetStateAsNotPlannedPrefersWontDoThenCancelledThenAnyDoneStatus(t *testing.T) {
+	done := jira.StatusCategory{Key: "done"}
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+		want     string
+	}{
+		{"Won't Do over Cancelled and Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+			{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
+		}, "ABC-1 41"},
+		{"Cancelled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+		}, "ABC-1 51"},
+		{"Canceled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "52", to: jira.Status{Name: "Canceled", StatusCategory: done}},
+		}, "ABC-1 52"},
+		{"the first done status when none is named so", []fakeTransition{
+			{id: "11", to: inProgressStatus},
+			{id: "61", to: jira.Status{Name: "Released", StatusCategory: done}},
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+		}, "ABC-1 61"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
+			tracker, fake, _ := newTracker(t)
+			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+
+			// When setting it done as not planned
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
+			// Then Jira got the move tt.want
+			if err != nil {
+				t.Errorf("SetState = %v, want nil", err)
+			}
+			if diff := cmp.Diff([]string{tt.want}, fake.moved()); diff != "" {
+				t.Errorf("moves (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

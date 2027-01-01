@@ -231,6 +231,9 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "GET " + jiraPrefix + "/issues/{key}/comments", who: byEngine, handle: s.jiraComments},
 		{pattern: "POST " + jiraPrefix + "/issues/{key}/comments", who: byEngine, handle: s.jiraComment},
 		{pattern: "GET " + jiraPrefix + "/myself", who: byEngine, handle: s.jiraMyself},
+		{pattern: "GET " + jiraPrefix + "/projects/{project}/issuetypes", who: byEngine, handle: s.jiraIssueTypes},
+		{pattern: "POST " + jiraPrefix + "/issues", who: byEngine, handle: s.jiraCreateIssue},
+		{pattern: "POST " + jiraPrefix + "/issues/{key}/blockers", who: byEngine, handle: s.jiraAddBlocker},
 		{
 			pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRunGit | byRunner,
 			handle: s.serveCopies,

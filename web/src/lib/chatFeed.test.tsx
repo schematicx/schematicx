@@ -14,6 +14,17 @@ const LATER = "2026-01-01T10:05:00Z";
 const runOf = (entries: RunEntryWire[], extra: Partial<RunWire> = {}): RunWire => ({ startedAt: START, elapsedSeconds: 0, provider: "claude", entries, ...extra });
 
 describe("chatEventsOf", () => {
+  it("Given a sub-issue entry with a Jira key When translating Then the event carries the key", () => {
+    // Given
+    const run = runOf([{ kind: "subissue", action: "merged", number: 13, key: "ABC-13", title: "Docs", at: LATER }]);
+
+    // When
+    const event = chatEventsOf(run, 1).find((e) => e.type === "subissue");
+
+    // Then
+    expect(event?.payload).toEqual({ number: 13, state: "merged", title: "Docs", key: "ABC-13" });
+  });
+
   it("Given a run When translating Then it opens with a run event at its start, numbered as the agent", () => {
     // Given
     const run = runOf([], { provider: "codex", model: "gpt-5-codex" });

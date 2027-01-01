@@ -3,15 +3,17 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/ticket"
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done as completed, when w
-// moves to End and its PR, stored with run runID, is merged, whether the factory or a person merged it and whichever
-// station w ends from. In a factory without a merge station it does so only for a Jira ticket, since a GitHub issue is
+// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done, as not planned when the
+// latest entry w's runs recorded of the sub-task is a skip and else as completed, when w moves to End and its PR, stored with run runID,
+// is merged, whether the factory or a person merged it and whichever station w ends from. In a factory without a merge
+// station it does so only for a Jira ticket, since a GitHub issue is
 // closed by its PR's body. Like the moves, the tracker only mirrors the store, so a failing call is logged; a Jira
 // ticket's is kept and sent by the poller, and a sub-task's is dropped. A Jira ticket whose PR is not merged yet
 // or cannot be read is left to MirrorPullRequestsOnTickets. The branch is kept. Call it outside lockRef.
@@ -27,7 +29,6 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 		return
 	}
 	r.setTicketDone(ctx, w)
-	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
 	log := r.Logger.With("work_item", w.Ref(), "ticket", w.Ticket.Key)
 	subs, err := r.Tickets.SubTasks(ctx, w.Ticket.Key)
 	if err != nil {
@@ -36,6 +37,13 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 		}
 		return
 	}
+	entries, err := r.Store.WorkItemEntries(ctx, w.Letter, w.Number, factory.KindSubissue)
+	if err != nil {
+		log.Error("read which sub-tasks of a merged work item were skipped; closing them all as completed", "err", err)
+	}
+	skipped := subissueKeys(entries, w.Ticket.Key, func(d factory.SubissueData) bool {
+		return d.Action == factory.SubissueSkipped
+	})
 	for _, sub := range subs {
 		if sub.State == factory.Done {
 			continue
@@ -44,7 +52,11 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 			log.Warn("leave open a sub-task in another repo than its parent's", "sub_task", sub.Key)
 			continue
 		}
-		if err := r.Tickets.SetState(ctx, sub.Key, done); err != nil {
+		reason := ticket.Completed
+		if skipped[strings.ToLower(sub.Key)] {
+			reason = ticket.NotPlanned
+		}
+		if err := setSubTaskDone(ctx, r.Tickets, sub.Key, reason); err != nil {
 			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
 		}
 	}
