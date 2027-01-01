@@ -77,19 +77,25 @@ export function defaultSort(pill: IssueStatus): IssueSort {
 
 /**
  * The rows in sort order, as a new array. `since` is when the work item entered its current station.
- * Waiting is `since` ascending, recent is `since` descending, number is highest first with work items without an issue last.
+ * Waiting is `since` ascending, recent is `since` descending, each breaking a tie with `compareByIssue`.
+ * Number is highest first, with work items without an issue last, ordered by ref highest first.
  */
 export function sortWorkItems(rows: WorkItem[], sort: IssueSort): WorkItem[] {
   const copy = [...rows];
-  const number = (t: WorkItem) => t.number ?? 0;
   switch (sort) {
     case "recent":
-      return copy.sort((a, b) => b.since - a.since || number(b) - number(a));
+      return copy.sort((a, b) => b.since - a.since || compareByIssue(b, a));
     case "number":
-      return copy.sort((a, b) => number(b) - number(a));
+      return copy.sort((a, b) => Number(a.number === undefined) - Number(b.number === undefined) || compareByIssue(b, a));
     case "waiting":
-      return copy.sort((a, b) => a.since - b.since || number(a) - number(b));
+      return copy.sort((a, b) => a.since - b.since || compareByIssue(a, b));
   }
+}
+
+/** Ascending by issue number when both have one, otherwise by ref with its digits read as numbers (C-39 before C-135). */
+export function compareByIssue(a: WorkItem, b: WorkItem): number {
+  if (a.number !== undefined && b.number !== undefined) return a.number - b.number;
+  return a.ref.localeCompare(b.ref, undefined, { numeric: true });
 }
 
 export const ISSUE_PAGE_SIZE = 30;
