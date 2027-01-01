@@ -11,9 +11,9 @@ import (
 )
 
 // closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done, as not planned when a
-// run of w recorded the sub-task skipped and else as completed, when w
-// moves to End and its PR, stored with run runID, is merged, whether the factory or a person merged it and whichever
-// station w ends from. In a factory without a merge station it does so only for a Jira ticket, since a GitHub issue is
+// run of w recorded the sub-task skipped and else as completed, when w moves to End and its PR, stored with run runID,
+// is merged, whether the factory or a person merged it and whichever station w ends from. In a factory without a merge
+// station it does so only for a Jira ticket, since a GitHub issue is
 // closed by its PR's body. Like the moves, the tracker only mirrors the store, so a failing call is logged; a Jira
 // ticket's is kept and sent by the poller, and a sub-task's is dropped. A Jira ticket whose PR is not merged yet
 // or cannot be read is left to MirrorPullRequestsOnTickets. The branch is kept. Call it outside lockRef.

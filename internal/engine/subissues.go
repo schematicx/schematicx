@@ -758,6 +758,7 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
+	name := s.subTaskName(sub.Key)
 	ref := factory.Ref(s.run.Letter, s.run.Number)
 	facts, err := s.readProgress(ctx)
 	if err != nil {
@@ -768,15 +769,15 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		return refused(problem), err
 	}
 	if spawn.Subissue != 0 && spawn.Subissue != number {
-		return refused(fmt.Sprintf("%s was built for #%d, not #%d; merge it with number %d.", in.Branch,
-			spawn.Subissue, number, spawn.Subissue)), nil
+		return refused(fmt.Sprintf("%s was built for %s, not %s; merge it with number %d.", in.Branch,
+			s.numberName(spawn.Subissue), name, spawn.Subissue)), nil
 	}
 	doneLabel := facts.doneLabel
 	switch s.progressOf(sub, facts) {
 	case progressSkipped:
-		return refused(fmt.Sprintf("#%d was skipped, which is final; it cannot be merged.", number)), nil
+		return refused(fmt.Sprintf("%s was skipped, which is final; it cannot be merged.", name)), nil
 	case progressMerged:
-		text := fmt.Sprintf("#%d is already merged; nothing more to merge.", number)
+		text := fmt.Sprintf("%s is already merged; nothing more to merge.", name)
 		if !slices.Contains(sub.Labels, doneLabel) {
 			text += s.addDoneLabel(ctx, sub, doneLabel)
 		}
@@ -818,8 +819,8 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		},
 	})
 	if errors.Is(err, ErrOutcomeUnknown) {
-		return refused(fmt.Sprintf("The merge of %s for #%d was asked for, but its outcome is unknown: it may or may "+
-			"not have been made. Call %s again to see what the work item's branch holds.", spawn.Branch, number,
+		return refused(fmt.Sprintf("The merge of %s for %s was asked for, but its outcome is unknown: it may or may "+
+			"not have been made. Call %s again to see what the work item's branch holds.", spawn.Branch, name,
 			mergeSubissueName)), nil
 	}
 	if err == nil && merge.Merge.SpawnLeft != "" {
@@ -833,26 +834,26 @@ func callMergeSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (To
 		err = errors.New(merge.Failure)
 	}
 	if err != nil {
-		return refused(fmt.Sprintf("Could not merge %s for #%d: %s", spawn.Branch, number, err)), nil
+		return refused(fmt.Sprintf("Could not merge %s for %s: %s", spawn.Branch, name, err)), nil
 	}
 	res := merge.Merge
 	if res.NothingNew {
-		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so #%d is not "+
-			"merged. Spawn implement for it again, or skip it.", spawn.Branch, number)), nil
+		return refused(fmt.Sprintf("%s holds nothing that is not already on the work item's branch, so %s is not "+
+			"merged. Spawn implement for it again, or skip it.", spawn.Branch, name)), nil
 	}
 	if res.Conflict != "" {
 		if err := s.recordSubissue(ctx, factory.SubissueFailed, sub); err != nil {
 			return ToolResult{}, err
 		}
-		return refused(fmt.Sprintf("Could not merge %s for #%d, so the merge was aborted and your worktree "+
-			"is as it was. Git said:\n%s", spawn.Branch, number, res.Conflict)), nil
+		return refused(fmt.Sprintf("Could not merge %s for %s, so the merge was aborted and your worktree "+
+			"is as it was. Git said:\n%s", spawn.Branch, name, res.Conflict)), nil
 	}
 	labelProblem := s.addDoneLabel(ctx, sub, doneLabel)
 	if err := s.recordSubissue(ctx, factory.SubissueMerged, sub); err != nil {
 		return ToolResult{}, err
 	}
-	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue #%d %s is done.%s", spawn.Branch, res.Commit,
-		number, tagEscaper.Replace(sub.Title), labelProblem)}, nil
+	return ToolResult{Text: fmt.Sprintf("Merged %s as %s: sub-issue %s %s is done.%s", spawn.Branch, res.Commit,
+		name, tagEscaper.Replace(sub.Title), labelProblem)}, nil
 }
 
 // removeMergedSpawnLeft stores the removal of the ended spawn's worktree when it is still there with all its work
@@ -927,7 +928,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 		return ""
 	}
 	if err != nil {
-		return fmt.Sprintf(" The label %s could not be added to #%d: %s", label, keyNumber(sub.Key),
+		return fmt.Sprintf(" The label %s could not be added to %s: %s", label, s.subTaskName(sub.Key),
 			commandoutput.FirstLine(err.Error(), err))
 	}
 	return ""
@@ -1003,28 +1004,29 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refusal, nil
 	}
 	number := keyNumber(sub.Key)
+	name := s.subTaskName(sub.Key)
 	facts, err := s.readProgress(ctx)
 	if err != nil {
 		return refused(skipSubissueName + " could not " + commandoutput.FirstLine(err.Error(), err)), nil
 	}
 	switch s.progressOf(sub, facts) {
 	case progressMerged:
-		return refused(fmt.Sprintf("#%d is already merged, so it cannot be skipped.", number)), nil
+		return refused(fmt.Sprintf("%s is already merged, so it cannot be skipped.", name)), nil
 	case progressSkipped:
-		return ToolResult{Text: fmt.Sprintf("#%d is already skipped; nothing more to do.", number)}, nil
+		return ToolResult{Text: fmt.Sprintf("%s is already skipped; nothing more to do.", name)}, nil
 	}
 	marker, err := github.CommentMarker("skip", factory.Ref(s.run.Letter, s.run.Number))
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("skip sub-issue #%d of run %d: %w", number, s.run.ID, err)
 	}
 	if err := tracker.Comment(ctx, sub.Key, "Skipped: "+in.Reason+"\n\n"+marker); err != nil {
-		return refused(fmt.Sprintf("Could not comment on #%d: %s", number, commandoutput.FirstLine(err.Error(), err))), nil
+		return refused(fmt.Sprintf("Could not comment on %s: %s", name, commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
 	err = s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
 	leftOpen := errors.Is(err, ticket.ErrUnsupported) || errors.Is(err, ticket.ErrNoFittingMove)
 	if err != nil && !leftOpen {
-		return refused(fmt.Sprintf("Commented on #%d but could not close it: %s", number,
+		return refused(fmt.Sprintf("Commented on %s but could not close it: %s", name,
 			commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	at := s.engine.now()
@@ -1034,9 +1036,9 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return ToolResult{}, err
 	}
 	if leftOpen {
-		return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it counts as skipped, but stays open in the "+
-			"tracker, whose workflow offers no way to close it.", number, tagEscaper.Replace(sub.Title))}, nil
+		return ToolResult{Text: fmt.Sprintf("Skipped sub-issue %s %s: it counts as skipped, but stays open in the "+
+			"tracker, whose workflow offers no way to close it.", name, tagEscaper.Replace(sub.Title))}, nil
 	}
-	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue #%d %s: it is closed as not planned.", number,
+	return ToolResult{Text: fmt.Sprintf("Skipped sub-issue %s %s: it is closed as not planned.", name,
 		tagEscaper.Replace(sub.Title))}, nil
 }

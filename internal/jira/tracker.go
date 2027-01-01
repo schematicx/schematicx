@@ -173,10 +173,11 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 
 // SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
 // that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
-// or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else the first. An issue already in that category or one further along (to do, in progress, done)
-// is left as it is, so SetState never moves one back. A move Jira refuses with a 400, as a workflow's
-// validator may, is followed by the next fitting one. When none fits or is left, it answers an error wrapping
-// ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
+// or for Done with ticket.NotPlanned one named Won't Do, then Cancelled or Canceled; else the first. An issue already
+// in that category or one further along (to do, in progress, done) is left as it is, so SetState never moves one back.
+// A move Jira refuses with a 400, as a workflow's validator may, is followed by the next fitting one. When none fits
+// or is left, it answers an error wrapping ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger
+// is not taken off.
 func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
 	if err := checkKey(key); err != nil {
 		return err

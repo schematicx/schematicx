@@ -315,8 +315,9 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 
 	// Then the merge is answered without a problem, ABC-13 is in Done, and the merged entry names it by key and URL
 	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
-	if answer.IsError || !strings.HasSuffix(answer.Content[0].Text, "is done.") {
-		t.Errorf("answer = %+v, want that 13 is done and nothing more", answer)
+	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "sub-issue ABC-13 ") ||
+		!strings.HasSuffix(text, "is done.") {
+		t.Errorf("answer = %+v, want that ABC-13 is done and nothing more", answer)
 	}
 	if status := jiraStatus(api, "ABC-13"); status != "Done" {
 		t.Errorf("status of ABC-13 = %q, want Done", status)
@@ -350,8 +351,9 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
 	)
 
 	// Then ABC-13 got the skip comment and is in Won't Do
-	if answers[1].IsError {
-		t.Errorf("skip_subissue = %+v, want it accepted", answers[1])
+	if want := "Skipped sub-issue ABC-13 Add the label: it is closed as not planned."; answers[1].IsError ||
+		answers[1].Content[0].Text != want {
+		t.Errorf("skip_subissue = %+v, want %q", answers[1], want)
 	}
 	comments := api.CommentsOn("ABC-13")
 	if len(comments) != 1 || !strings.HasPrefix(jira.Markdown(comments[0].Body), "Skipped: covered by ABC-14") {
@@ -386,7 +388,7 @@ func TestSkipSubissue_LeavesOpenAndRecordsAJiraSubTaskWhoseWorkflowOffersNoDoneM
 	if status := jiraStatus(api, "ABC-13"); status != "To Do" {
 		t.Errorf("status of ABC-13 = %q, want To Do", status)
 	}
-	if !strings.Contains(answers[1], "stays open in the tracker") {
+	if !strings.HasPrefix(answers[1], "Skipped sub-issue ABC-13 ") || !strings.Contains(answers[1], "stays open in the tracker") {
 		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open", answers[1])
 	}
 	if answers[2] != "ABC-13 [skipped] Add the label" {
