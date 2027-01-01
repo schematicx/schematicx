@@ -150,8 +150,7 @@ func (r *Engine) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	return b.String()
 }
 
-// prSummaryTicket names the ticket the PR is for after every summary prompt, pr-summary.md or not, because the
-// factory adds the line naming it to the body and a guessed one would name another ticket.
+// prSummaryTicket tells the agent which ticket the PR is for, since an agent left to guess links to another one.
 func prSummaryTicket(in prSummaryInput) string {
 	switch {
 	case in.ticketKey != "":
