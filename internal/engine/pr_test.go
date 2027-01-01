@@ -547,6 +547,46 @@ func TestOpenPR_SummaryPromptIsTheBuiltInOneWithoutPRSummary(t *testing.T) {
 	}
 }
 
+func TestOpenPR_SummaryPromptOfAGitHubIssueNamesTheIssueTheFactoryCloses(t *testing.T) {
+	// Given G-1 for issue #7 and a claude that saves the summary prompt it gets and writes a summary
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt ends by naming issue #7 as the one the factory closes, and the body still ends with Closes #7
+	got := readFileTrimmed(t, prompt)
+	if !strings.Contains(got, "</diff_stat>\n\nThis pull request is for GitHub issue #7") {
+		t.Errorf("summary prompt = %q, want the engine's sentence naming #7 after the parts", got)
+	}
+	if body := postedPRBody(t, gh); !strings.HasSuffix(body, "\n\nCloses #7") {
+		t.Errorf("PR body = %q, want it to end with Closes #7", body)
+	}
+}
+
+func TestOpenPR_SummaryPromptOfAnItemWithoutATicketNamesNoTicket(t *testing.T) {
+	// Given a scheduled G-1 without an issue and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := newScheduledFixture(t)
+	f.engine.Definition.Current().Factories[0].Stations[0].Tools = []factory.Tool{{Name: "open_pr"}}
+	server := httptest.NewServer(gh)
+	t.Cleanup(server.Close)
+	f.engine.Pulls = &github.Client{BaseURL: server.URL, HTTP: server.Client(), Tokens: staticToken("t")}
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the parts are followed directly by the no-tools sentence
+	if got := readFileTrimmed(t, prompt); !strings.Contains(got, "</diff_stat>\n\nYou have no tools") {
+		t.Errorf("summary prompt = %q, want no ticket sentence after the parts", got)
+	}
+}
+
 func TestOpenPR_FallsBackToTheImplementsBodyWhenClaudeFails(t *testing.T) {
 	tests := []struct {
 		name   string
