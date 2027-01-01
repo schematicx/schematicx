@@ -252,8 +252,9 @@ The engine writes two things to a Jira ticket, through the gateway ([gateway.md]
   rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
   every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
   ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
-  the one to a status named In Progress or Done, or else the first; when Jira refuses one with a 400, the next fitting
-  one. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
+  the one to a status named In Progress or Done, or else the first, which for Done is the first to a status not named
+  Won't Do, Cancelled or Canceled if there is any; when Jira refuses one with a 400, the next fitting one in the same
+  order. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
   only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
   is.
 - **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
