@@ -502,8 +502,8 @@ clone's origin is the gateway, `http://127.0.0.1:<port>/git/<owner>/<repo>.git`;
 runner sets origin to the current address before it uses the clone. The clone's fetches prune, so a branch deleted or
 renamed on GitHub is never taken for the work item's. Each time it is used it takes `user.name` and `user.email` as git gives them
 in the configured clone, its own settings first and then the global ones, an `includeIf` that matches that folder
-included, so commits are made as the person's clone makes them, also after they were set there for a retry, and one removed there is removed from the runner's clone too; without them, git's
-global settings must name both, and a spawn's merge fails with a message that says so. `runner.Work`'s `Fetch` and `DefaultBranch`
+included, so commits are made as the person's clone makes them, also after they were set there for a retry, and one removed there is removed from the runner's clone too; without them, and
+with none in git's global settings either, the runner's merges and the agents commit as `Schematicx <schematicx@example.com>`. `runner.Work`'s `Fetch` and `DefaultBranch`
 (`gitremote.Git`'s, given by `start.go`) run `git fetch` and `git ls-remote` against that origin, with the key the
 request names in an `Authorization` header given in that git's environment only. A fetch from the
 gateway first brings its copy up to date from GitHub, making the copy when it is missing or was deleted, so a repo the
