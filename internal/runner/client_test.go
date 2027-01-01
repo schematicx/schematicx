@@ -639,31 +639,34 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 func TestClient_TellsARefusalOfItsKeyFromOtherRefusals(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		status             int
-		wantRefused, wrong bool
+		name   string
+		status int
+		text   string
+		wrong  bool
 	}{
-		{http.StatusUnauthorized, true, true},
-		{http.StatusForbidden, true, false},
-		{http.StatusBadRequest, true, false},
+		{"the engine's 401", http.StatusUnauthorized, "the runner key is missing or wrong", true},
+		{"a proxy's 401", http.StatusUnauthorized, "sign in to the proxy", false},
+		{"403", http.StatusForbidden, "the runner key is missing or wrong", false},
+		{"400", http.StatusBadRequest, "the runner key is missing or wrong", false},
 	}
 	for _, c := range cases {
-		t.Run(strconv.Itoa(c.status), func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			// Given an engine's side that answers every call with the status
+			// Given an engine's side that answers every call with the status and text
 			var tries atomic.Int32
 			client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
 				tries.Add(1)
 				w.WriteHeader(c.status)
-				writeJSON(t, w, runner.ProtocolError{Error: "the runner key is missing or wrong"})
+				writeJSON(t, w, runner.ProtocolError{Error: c.text})
 			})
 
 			// When announcing
 			err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 1})
 
-			// Then the error is a refusal, one of the key only for 401, after one try
-			if got := errors.Is(err, runner.ErrCallRefused); got != c.wantRefused {
-				t.Errorf("errors.Is(%v, ErrCallRefused) = %v, want %v", err, got, c.wantRefused)
+			// Then the error is a refusal, one of the key only for the engine's 401, after one try
+			if !errors.Is(err, runner.ErrCallRefused) {
+				t.Errorf("Announce: %v, want runner.ErrCallRefused", err)
 			}
 			if got := errors.Is(err, runner.ErrWrongKey); got != c.wrong {
 				t.Errorf("errors.Is(%v, ErrWrongKey) = %v, want %v", err, got, c.wrong)
@@ -672,6 +675,31 @@ func TestClient_TellsARefusalOfItsKeyFromOtherRefusals(t *testing.T) {
 				t.Errorf("tries = %d, want 1", got)
 			}
 		})
+	}
+}
+
+func TestClient_KeepsARefusalOfItsKeyThatCameAsItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine whose refusal of the key arrives just as the call's context ends
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			cancel()
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(`{"error":"the runner key is missing or wrong"}`)),
+			}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then the error is the refusal of the key
+	if !errors.Is(err, runner.ErrWrongKey) {
+		t.Errorf("Announce: %v, want runner.ErrWrongKey", err)
 	}
 }
 

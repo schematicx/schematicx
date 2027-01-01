@@ -410,7 +410,13 @@ func TestLocal_DrainDuringTheFirstAnnouncementEndsWithTheRefusedKey(t *testing.T
 	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
 	returned := make(chan error, 1)
 	go func() { returned <- local.Run(t.Context()) }()
-	<-jobs.announcing
+	select {
+	case <-jobs.announcing:
+	case err := <-returned:
+		t.Fatalf("Run returned %v before it announced the runner", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not announce itself")
+	}
 
 	// When it drains
 	close(drain)
@@ -423,6 +429,105 @@ func TestLocal_DrainDuringTheFirstAnnouncementEndsWithTheRefusedKey(t *testing.T
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after the engine refused the key")
+	}
+}
+
+// refusedAsDrainingJobs is drainingJobs at an engine whose refusal of the key in the first announcement arrives just as
+// the drain cancels it, and that is away afterwards.
+type refusedAsDrainingJobs struct {
+	*drainingJobs
+	announcing chan struct{}
+}
+
+func (r *refusedAsDrainingJobs) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	if a.Draining {
+		return fmt.Errorf("announce %s: %w", holder, context.DeadlineExceeded)
+	}
+	r.announcing <- struct{}{}
+	<-ctx.Done()
+	return fmt.Errorf("%w: %w: announce answered 401", runner.ErrCallRefused, runner.ErrWrongKey)
+}
+
+func TestLocal_DrainKeepsTheRefusedKeyOfTheFirstAnnouncementItCancels(t *testing.T) {
+	// Given a local runner whose first announcement is refused for its key just as a drain cancels it, at an engine
+	// that is away afterwards
+	jobs := &refusedAsDrainingJobs{
+		drainingJobs: newDrainingJobs(runner.TurnRequest{}), announcing: make(chan struct{}, 1),
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	select {
+	case <-jobs.announcing:
+	case err := <-returned:
+		t.Fatalf("Run returned %v before it announced the runner", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not announce itself")
+	}
+
+	// When it drains
+	close(drain)
+
+	// Then Run returns an error of the refused key
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+}
+
+// lateActionJobs is keyRefusingJobs at an engine whose answer to a take, an action saving G-1's design file, arrives
+// only once the take's context ended.
+type lateActionJobs struct {
+	*keyRefusingJobs
+	actions int
+}
+
+func (l *lateActionJobs) TakeAction(ctx context.Context, _ string) (int64, runner.ActionRequest, bool, error) {
+	<-ctx.Done()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.actions++
+	return 1, runner.ActionRequest{
+		Kind: runner.ActionSaveDesignFile, Ref: "G-1", Name: "app.html", Content: []byte("late"),
+	}, l.actions == 1, nil
+}
+
+func TestLocal_DrainCarriesOutNoActionTakenAsTheEngineRefusesTheKey(t *testing.T) {
+	// Given a local runner with G-1's design folder, whose take of an action saving a design file is answered only
+	// once the engine refused the key of its drain
+	jobs := &lateActionJobs{
+		keyRefusingJobs: &keyRefusingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), noJob: true},
+	}
+	work := pausingClaude(t)
+	design := filepath.Join(work.WorktreePath("G-1"), "design")
+	if err := os.MkdirAll(design, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: work, Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	waitUntil(t, "the runner taking jobs", jobs.taking)
+
+	// When it drains
+	close(drain)
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Fatalf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+
+	// Then the design file was not saved
+	if _, err := os.Stat(filepath.Join(design, "app.html")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stat of the design file: %v, want it not saved", err)
 	}
 }
 

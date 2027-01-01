@@ -361,8 +361,12 @@ func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) 
 		}
 	case <-time.After(10 * time.Second):
 		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
-		<-exited
-		t.Fatal("runner start did not exit within 10 s of runner stop")
+		select {
+		case <-exited:
+			t.Fatal("runner start did not exit within 10 s of runner stop, only after an interrupt")
+		case <-time.After(10 * time.Second):
+			t.Fatal("runner start did not exit within 10 s of runner stop, nor of an interrupt after it")
+		}
 	}
 	select {
 	case got := <-stopped:
@@ -384,6 +388,7 @@ func TestRunnerStart_LeavesTheGatewaysPasswordOutOfTheRefusedKeysMessage(t *test
 	t.Setenv(runnerKeyEnv, "the-old-key")
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"the runner key is missing or wrong"}`)
 	}))
 	t.Cleanup(gw.Close)
 	host := strings.TrimPrefix(gw.URL, "http://")

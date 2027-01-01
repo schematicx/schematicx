@@ -131,7 +131,8 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 
 | Status | Meaning | The client |
 | --- | --- | --- |
-| 401 | the key is missing or wrong | fails the call with an error that `errors.Is` reports as `runner.ErrWrongKey` and `runner.ErrCallRefused`; a draining runner ends its drain on it |
+| 401 with the error `the runner key is missing or wrong` | the key is missing or wrong | fails the call with an error that `errors.Is` reports as `runner.ErrWrongKey` and `runner.ErrCallRefused`; a draining runner ends its drain on it |
+| any other 401 | not the engine's: a proxy on the way refused the call | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` only; a draining runner goes on trying |
 | 426 | the runner's protocol is too old | fails the call |
 | 400, 413 | the body is refused | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` |
 | 409 | the engine refused the job (`factory.ErrJobRefused`), with the reason as `{"error"}` | fails the call with an error that `errors.Is` reports as `factory.ErrJobRefused` |

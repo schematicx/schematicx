@@ -34,8 +34,8 @@ const DefaultHeldTimeout = 15 * time.Second
 // gets the same answer; a take that answers 410 is sent again under a new number instead.
 var ErrCallRefused = errors.New("the engine refused the call")
 
-// ErrWrongKey is the error of a call the engine refused for its key, with a 401 answer, which no try again mends; it
-// is an ErrCallRefused as well.
+// ErrWrongKey is the error of a call the engine refused for its key, with a 401 answer of WrongKeyText, which no try
+// again mends; it is an ErrCallRefused as well. Any other 401, as a proxy's own, is only an ErrCallRefused.
 var ErrWrongKey = errors.New("the engine refused the runner key")
 
 const maxRetryWait = 5 * time.Second
@@ -47,7 +47,7 @@ const maxAnswer = 64 << 20
 // A call that fails on the way, by a dropped connection, a timeout or a 5xx answer, is sent again with growing waits
 // until it is answered or its ctx ends, so a report is sent with the same number until the engine confirms it. A 409
 // answer is an error errors.Is reports as factory.ErrJobRefused; any other refusal is an error at once that it reports
-// as ErrCallRefused, and a 401 answer, a refusal of Key, also as ErrWrongKey. A take carries its client's session and a
+// as ErrCallRefused, and the engine's refusal of Key also as ErrWrongKey. A take carries its client's session and a
 // number it keeps while it is sent again, so the engine answers it with the job or action it gave it even when that
 // answer was lost, and gives a stale copy nothing.
 type Client struct {
@@ -248,6 +248,10 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 			}
 			return status, nil
 		}
+		// Kept as well when ctx ended meanwhile: a runner told to stop learns from it that its key is refused.
+		if err == nil && status == http.StatusUnauthorized && refusalText(data) == WrongKeyText {
+			return status, fmt.Errorf("%w: %w: %s answered %d: %s", ErrCallRefused, ErrWrongKey, path, status, WrongKeyText)
+		}
 		if ctx.Err() != nil {
 			return 0, fmt.Errorf("%s: %w", path, ctx.Err())
 		}
@@ -257,9 +261,6 @@ func (c *Client) call(ctx context.Context, path string, body, answer any, timeou
 				return status, nil
 			case status == http.StatusConflict:
 				return status, fmt.Errorf("%w: %s", factory.ErrJobRefused, refusalText(data))
-			case status == http.StatusUnauthorized:
-				return status, fmt.Errorf("%w: %w: %s answered %d: %s", ErrCallRefused, ErrWrongKey, path, status,
-					refusalText(data))
 			case status < 500:
 				return status, fmt.Errorf("%w: %s answered %d: %s", ErrCallRefused, path, status, refusalText(data))
 			}

@@ -253,7 +253,7 @@ func (l *Local) announce(ctx context.Context, a Announcement) (bool, error) {
 	default:
 	}
 	err := l.Jobs.Announce(announceCtx, l.holder(), a)
-	if err != nil && announceCtx.Err() != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, ErrWrongKey) && announceCtx.Err() != nil && ctx.Err() == nil {
 		return l.announceDrainingAfterAnUnansweredAnnouncement(ctx, a)
 	}
 	if err != nil {
@@ -385,8 +385,14 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 }
 
 // act carries out the action of job jobID within its time limit and answers it, the answer not cancelled with ctx but
-// given ShutdownReportLimit once ctx ended; a refused answer is logged.
+// given ShutdownReportLimit once ctx ended; a refused answer is logged. An action taken as the engine refused Local's
+// key is not carried out, since the engine would not learn of it.
 func (l *Local) act(ctx context.Context, jobID int64, req ActionRequest) {
+	if errors.Is(context.Cause(ctx), ErrWrongKey) {
+		l.logger().Warn("an action came as the engine refused the runner's key; leaving it undone", "job", jobID,
+			"action", req.Kind, "work_item", req.Ref)
+		return
+	}
 	actCtx, cancel := ctx, context.CancelFunc(func() {})
 	if req.TimeLimit > 0 {
 		actCtx, cancel = context.WithTimeout(ctx, req.TimeLimit)

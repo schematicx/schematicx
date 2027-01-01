@@ -115,7 +115,7 @@ engine and the gateway started again with another `SCHEMATICX_RUNNER_KEY`, the r
 report, extension or end from it any more. It stops any running agents at once, as a second Ctrl-C does, and their runs
 fail at the engine when their leases pass. Then it exits 1, saying that the engine refused the key in
 `SCHEMATICX_RUNNER_KEY`, and lets go of the lock. An engine that is only away, unreachable or answering 5xx, is still
-waited for.
+waited for, and so is one behind a proxy that answers a 401 of its own.
 
 `runner stop` does the first Ctrl-C for a runner in another terminal: it reads the pid from the folder's
 `.runner.lock`, sends it SIGTERM, and waits until the runner has let go of the lock, printing that it stopped. `--dir`
