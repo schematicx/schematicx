@@ -39,7 +39,7 @@ const (
 const maxBodyBytes = 32 << 20
 
 // issueFields are the fields of an issue a Client asks Jira for.
-const issueFields = "summary,description,labels,status,creator,reporter,created"
+const issueFields = "summary,description,labels,status,creator,reporter,created,parent,issuetype,project,issuelinks"
 
 // Client calls Jira Cloud's REST API v3 at a site with an access, sent as Basic authorization.
 type Client struct {
@@ -86,7 +86,58 @@ type Fields struct {
 	Reporter *User `json:"reporter,omitempty"`
 	// Created is when the issue was created, as Jira writes it (2026-12-01T10:00:00.000+0000).
 	Created string `json:"created"`
+	// Parent is the issue a sub-task belongs to, nil for an issue that is none.
+	Parent    *LinkedIssue `json:"parent,omitempty"`
+	IssueType *IssueType   `json:"issuetype,omitempty"`
+	Project   *Project     `json:"project,omitempty"`
+	// IssueLinks are the issue's links to other issues, each naming the other one.
+	IssueLinks []IssueLink `json:"issuelinks,omitempty"`
 }
+
+// IssueType is a kind of Jira issue, such as Task; Subtask tells a kind whose issues each have a parent.
+type IssueType struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Subtask bool   `json:"subtask"`
+}
+
+// Project is the Jira project an issue is kept in.
+type Project struct {
+	ID  string `json:"id,omitempty"`
+	Key string `json:"key"`
+}
+
+// LinkedIssue is another issue as a field or link of an issue names it: its id, key, summary and status.
+type LinkedIssue struct {
+	ID     string       `json:"id,omitempty"`
+	Key    string       `json:"key"`
+	Fields LinkedFields `json:"fields"`
+}
+
+// LinkedFields are the fields Jira answers of a LinkedIssue.
+type LinkedFields struct {
+	Summary string `json:"summary,omitempty"`
+	Status  Status `json:"status"`
+}
+
+// IssueLink is a link of an issue to another one: of an issue blocked by another, Type is Blocks and InwardIssue the
+// blocker; of the blocker, OutwardIssue is the issue it blocks.
+type IssueLink struct {
+	ID           string       `json:"id,omitempty"`
+	Type         LinkType     `json:"type"`
+	InwardIssue  *LinkedIssue `json:"inwardIssue,omitempty"`
+	OutwardIssue *LinkedIssue `json:"outwardIssue,omitempty"`
+}
+
+// LinkType is a kind of issue link, such as Blocks, with its words for each end.
+type LinkType struct {
+	Name    string `json:"name"`
+	Inward  string `json:"inward,omitempty"`
+	Outward string `json:"outward,omitempty"`
+}
+
+// BlocksLink is the name of Jira's link type of an issue that blocks another.
+const BlocksLink = "Blocks"
 
 // Status is an issue's status and the category Jira groups it in.
 type Status struct {
@@ -268,6 +319,70 @@ func (c *Client) Comments(ctx context.Context, key string, startAt int) (Comment
 		return CommentPage{}, fmt.Errorf("read the comments of Jira issue %s: %w", key, err)
 	}
 	return page, nil
+}
+
+// IssueTypes returns the kinds of issue that can be created in project (ABC), reading them page by page.
+func (c *Client) IssueTypes(ctx context.Context, project string) ([]IssueType, error) {
+	var types []IssueType
+	for {
+		query := url.Values{"startAt": {strconv.Itoa(len(types))}, "maxResults": {"100"}}
+		var page struct {
+			IssueTypes []IssueType `json:"issueTypes"`
+			Total      int         `json:"total"`
+		}
+		path := "/rest/api/3/issue/createmeta/" + url.PathEscape(project) + "/issuetypes"
+		if err := c.get(ctx, path, query, &page); err != nil {
+			return nil, fmt.Errorf("read the issue types of Jira project %s: %w", project, err)
+		}
+		types = append(types, page.IssueTypes...)
+		if len(page.IssueTypes) == 0 || len(types) >= page.Total {
+			return types, nil
+		}
+	}
+}
+
+// NewIssue is an issue to be created: its project, the id of its issue type, its parent's key for a sub-task, its
+// summary and its description, a document in Jira's format (ADF).
+type NewIssue struct {
+	Project     string          `json:"project"`
+	IssueType   string          `json:"issueType"`
+	Parent      string          `json:"parent,omitempty"`
+	Summary     string          `json:"summary"`
+	Description json.RawMessage `json:"description,omitempty"`
+}
+
+// CreateJiraIssue creates the issue in describes and answers its id and key.
+func (c *Client) CreateJiraIssue(ctx context.Context, in NewIssue) (Issue, error) {
+	fields := map[string]any{
+		"project": map[string]string{"key": in.Project}, "issuetype": map[string]string{"id": in.IssueType},
+		"summary": in.Summary,
+	}
+	if in.Parent != "" {
+		fields["parent"] = map[string]string{"key": in.Parent}
+	}
+	if len(in.Description) > 0 {
+		fields["description"] = in.Description
+	}
+	var created Issue
+	if err := c.post(ctx, "/rest/api/3/issue", map[string]any{"fields": fields}, &created); err != nil {
+		return Issue{}, fmt.Errorf("create a Jira issue in %s: %w", in.Project, err)
+	}
+	if created.Key == "" {
+		return Issue{}, fmt.Errorf("create a Jira issue in %s: Jira named no issue", in.Project)
+	}
+	return Issue{ID: created.ID, Key: created.Key}, nil
+}
+
+// AddBlockLink links the issue with key blocker (ABC-12) to the one with key blocked as blocking it.
+func (c *Client) AddBlockLink(ctx context.Context, blocker, blocked string) error {
+	body := map[string]any{
+		"type": map[string]string{"name": BlocksLink}, "outwardIssue": map[string]string{"key": blocker},
+		"inwardIssue": map[string]string{"key": blocked},
+	}
+	if err := c.post(ctx, "/rest/api/3/issueLink", body, nil); err != nil {
+		return fmt.Errorf("mark Jira issue %s blocked by %s: %w", blocked, blocker, err)
+	}
+	return nil
 }
 
 // Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
