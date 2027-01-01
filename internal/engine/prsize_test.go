@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -15,7 +16,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
+	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/runner"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -38,7 +41,16 @@ func squashOrigin(t *testing.T, f fixture) string {
 // squashMergedAt, and returns the commit.
 func pushSquash(t *testing.T, origin, subject string, files map[string]string) string {
 	t.Helper()
-	work := t.TempDir()
+	work, sha := commitSquash(t, origin, subject, files)
+	gitIn(t, work, "push", "--quiet", "--force", "origin", "HEAD:main")
+	return sha
+}
+
+// commitSquash commits files on origin's main in a clone of its own, as pushSquash does, without pushing it, and
+// returns the clone and the commit.
+func commitSquash(t *testing.T, origin, subject string, files map[string]string) (work, sha string) {
+	t.Helper()
+	work = t.TempDir()
 	gitIn(t, work, "clone", "--quiet", origin, ".")
 	for name, content := range files {
 		path := filepath.Join(work, name)
@@ -56,8 +68,7 @@ func pushSquash(t *testing.T, origin, subject string, files map[string]string) s
 	if out, err := commit.CombinedOutput(); err != nil {
 		t.Fatalf("commit: %v\n%s", err, out)
 	}
-	gitIn(t, work, "push", "--quiet", "--force", "origin", "HEAD:main")
-	return strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
+	return work, strings.TrimSpace(gitIn(t, work, "rev-parse", "HEAD"))
 }
 
 // addXFiles is the change of PR #7: three lines of code and a lockfile.
@@ -158,6 +169,279 @@ func TestMeasurePullRequest_KeepsTheStoredSizeWhenTheSquashCommitChanged(t *test
 	after, _ := sizeOf(t, f)
 	if diff := cmp.Diff(before, after); diff != "" {
 		t.Errorf("size (-before +after):\n%s", diff)
+	}
+}
+
+func TestEnd_MeasuresAPullRequestMergedSinceTheClonesLastFetch(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setUp func(t *testing.T) fixture
+	}{
+		{name: "runner and engine as separate programs", setUp: newSeparateProgramsFixture},
+		{name: "schematicx start", setUp: func(t *testing.T) fixture { return newFixture(t, "") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given G-1 with PR #7, and an agent that squash-merges it on origin's main after the run fetched
+			f := tt.setUp(t)
+			work, sha := commitSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
+			setPR(t, f, 7)
+			var logs bytes.Buffer
+			f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+			fakeClaude(t, f.engine, "git -C '"+work+"' push --quiet --force origin HEAD:main")
+
+			// When G-1's agent finishes and G-1 moves to end
+			runOnce(t, f.engine)
+
+			// Then #7 is measured at its squash commit, with no failed grant or fetch logged
+			if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+				t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+			}
+			for _, failure := range []string{"grant a read", "fetch the default branch"} {
+				if strings.Contains(logs.String(), failure) {
+					t.Errorf("logs hold %q:\n%s", failure, logs.String())
+				}
+			}
+		})
+	}
+}
+
+// assertReadKeysEnded fails unless the gateway gave f's engine a read key, and refuses each one it gave, nor do f's
+// logs or stored jobs of G-1's latest run hold one.
+func assertReadKeysEnded(t *testing.T, f fixture, logs string) {
+	t.Helper()
+	reads := f.gateway.readsGranted()
+	if len(reads) == 0 {
+		t.Fatal("the gateway granted no read")
+	}
+	runID, _, err := f.store.LatestRunOfPullRequest(t.Context(), "acme/widgets", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := f.store.JobsOfRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, authorization := range reads {
+		out, err := exec.CommandContext(t.Context(), "git", "-c", "http.extraHeader=Authorization: "+authorization,
+			"ls-remote", f.gateway.url+gateway.GitPrefix+"Acme/Widgets.git").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "403") {
+			t.Errorf("fetch with a read key after measuring = %v\n%s, want it answered 403", err, out)
+		}
+		if strings.Contains(logs, authorization) {
+			t.Errorf("logs hold a read key:\n%s", logs)
+		}
+		for _, job := range jobs {
+			if strings.Contains(string(job.Request), authorization) {
+				t.Errorf("stored request %s holds a read key", job.Request)
+			}
+		}
+	}
+}
+
+func TestMeasurePullRequest_EndsTheReadKeyOnceMeasured(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7 squash-merged on origin's main, and a runner with no key of its own
+	f := newSeparateProgramsFixture(t)
+	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	var logs bytes.Buffer
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	// When measuring #7
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then #7 is measured, and the read key it was fetched with is refused and was neither logged nor stored
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+	assertReadKeysEnded(t, f, logs.String())
+}
+
+func TestMeasurePullRequest_EndsTheReadKeyWhenTheMeasureActionFails(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7, and no runner to answer the measure action
+	f := newFixtureWithoutRunner(t, "", issueItem(7, "The save button has no label."), nil)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	var logs bytes.Buffer
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	// When measuring #7 until the caller gives up
+	err := f.engine.MeasurePullRequest(ctx, "acme/widgets", 7)
+
+	// Then measuring fails, and the read key granted for it is refused
+	if err == nil {
+		t.Fatal("measure succeeded, want it to fail with no runner")
+	}
+	assertReadKeysEnded(t, f, logs.String())
+}
+
+// refusingReads is a Remote whose gateway grants no read.
+type refusingReads struct{ engine.Remote }
+
+func (refusingReads) GrantRead(context.Context, string, time.Duration) (string, string, error) {
+	return "", "", errors.New("no gateway took the job")
+}
+
+// timedReads is a Remote that keeps the lifetime of its last read grant and how long its last GrantRead and EndRead
+// calls may take, 0 for no limit.
+type timedReads struct {
+	engine.Remote
+	lifetime             time.Duration
+	grantLimit, endLimit time.Duration
+}
+
+func (r *timedReads) GrantRead(ctx context.Context, repo string, lifetime time.Duration) (string, string, error) {
+	r.lifetime = lifetime
+	if deadline, ok := ctx.Deadline(); ok {
+		r.grantLimit = time.Until(deadline)
+	}
+	return r.Remote.GrantRead(ctx, repo, lifetime)
+}
+
+func (r *timedReads) EndRead(ctx context.Context, id string) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		r.endLimit = time.Until(deadline)
+	}
+	return r.Remote.EndRead(ctx, id)
+}
+
+func TestMeasurePullRequest_GrantsAReadThatOutlastsEveryTryOfItsAction(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7, and a measure action of up to a minute, asked at most twice
+	f := newSeparateProgramsFixture(t)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	f.engine.ActionLimit = time.Minute
+	reads := &timedReads{Remote: f.engine.Remote}
+	f.engine.Remote = reads
+
+	// When measuring #7
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then the read is granted for at least the two minutes the action may take
+	if reads.lifetime < 2*time.Minute {
+		t.Errorf("read granted for %v, want at least 2m", reads.lifetime)
+	}
+}
+
+func TestMeasurePullRequest_FetchesAfterACleanupHeldItBackPastAReadKeysTime(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7 squash-merged on origin's main, a runner with no key of its own, and a
+	// clean-up of G-1 the runner has taken and not answered
+	f := newSeparateProgramsFixture(t)
+	sha := pushSquash(t, squashOrigin(t, f), "Add x (#7)", addXFiles)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	held, release := releaser(t)
+	gate := newGatedActions(f.engine)
+	gate.hold = func(req runner.ActionRequest) <-chan struct{} {
+		if req.Kind == runner.ActionReleaseTmp {
+			return held
+		}
+		return nil
+	}
+	f.stopJobs()
+	f.stopJobs = runJobsThrough(t, f.engine, 1, gate)
+	runID, _, err := f.store.LatestRunOfPullRequest(t.Context(), "acme/widgets", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := factory.Cleanup{Kind: factory.CleanupReleaseTmp, WorkItem: "G-1", RunID: runID}
+	if _, err := f.store.AddCleanup(t.Context(), cleanup, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.engine.SendDueCleanups(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	receive(t, gate.taken, "take of the clean-up")
+	asked := make(chan string, 1)
+	f.engine.AfterActionAsked(func(ref string) { asked <- ref })
+
+	// When measuring #7 waits for the clean-up until every read key given by then has expired
+	measured := make(chan error, 1)
+	go func() { measured <- f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7) }()
+	receive(t, asked, "measure action")
+	f.gateway.expireReads(t)
+	release()
+
+	// Then #7 is measured at its squash commit, which only a fetch brings into the clone
+	if err := receive(t, measured, "end of measuring"); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
+	}
+}
+
+func TestMeasurePullRequest_DoesNotWaitLongForAGatewayThatIsAway(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1, whose run ended, with PR #7, and the default time limits
+	f := newSeparateProgramsFixture(t)
+	setPR(t, f, 7)
+	endRunOfG1(t, f)
+	reads := &timedReads{Remote: f.engine.Remote}
+	f.engine.Remote = reads
+
+	// When measuring #7
+	if err := f.engine.MeasurePullRequest(t.Context(), "acme/widgets", 7); err != nil {
+		t.Fatalf("measure: %v", err)
+	}
+
+	// Then granting and ending the read may each take at most a minute, as measuring and a shutdown wait for them
+	for call, limit := range map[string]time.Duration{"granting": reads.grantLimit, "ending": reads.endLimit} {
+		if limit <= 0 || limit > time.Minute {
+			t.Errorf("time limit of %s the read = %v, want one of at most 1m", call, limit)
+		}
+	}
+}
+
+func TestEnd_MeasuresWithWhatTheCloneHasWhenNoReadIsGranted(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 with PR #7, squash-merged on main and fetched into the clone, a runner with no key of its own, and a
+	// gateway that grants no read
+	f := newSeparateProgramsFixture(t)
+	origin := squashOrigin(t, f)
+	sha := pushSquash(t, origin, "Add x (#7)", addXFiles)
+	gitIn(t, f.clone, "-c", "http.extraHeader=Authorization: "+f.gateway.RunnerAuthorization(), "fetch", "--quiet",
+		"origin")
+	setPR(t, f, 7)
+	var logs bytes.Buffer
+	f.engine.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	f.engine.Remote = refusingReads{Remote: f.engine.Remote}
+	fakeClaude(t, f.engine, "")
+
+	// When G-1's agent finishes and G-1 moves to end
+	runOnce(t, f.engine)
+
+	// Then G-1 moved to end, the refused read and the failed fetch are logged, and #7 is measured at the commit the
+	// clone has
+	assertEndedDone(t, f)
+	for _, want := range []string{"no gateway took the job", "fetch the default branch"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("logs lack %q:\n%s", want, logs.String())
+		}
+	}
+	if size, ok := sizeOf(t, f); !ok || size.MergeCommit != sha {
+		t.Errorf("size = %+v (stored %v), want one at %s", size, ok, sha)
 	}
 }
 

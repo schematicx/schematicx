@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,10 @@ type testGateway struct {
 	arrived   chan struct{}
 	// receives counts the packs runners handed in, each under refs/runs/.
 	receives int
+	// reads are the Authorizations of the read grants GrantRead gave, in order.
+	reads []string
+	// readIDs are the ids of those read grants.
+	readIDs []string
 }
 
 // newTestGateway serves a gateway with its copies under <home>/gateway and no repo's stand-in set.
@@ -223,6 +228,41 @@ func (g *testGateway) EndRun(ctx context.Context, runID int64) error {
 
 func (g *testGateway) EndAllRuns(ctx context.Context, keep []int64) error {
 	return g.copies().EndAllRuns(ctx, keep)
+}
+
+func (g *testGateway) GrantRead(ctx context.Context, repo string, lifetime time.Duration) (string, string, error) {
+	id, authorization, err := g.copies().GrantRead(ctx, repo, lifetime)
+	if err == nil {
+		g.mu.Lock()
+		g.reads = append(g.reads, authorization)
+		g.readIDs = append(g.readIDs, id)
+		g.mu.Unlock()
+	}
+	return id, authorization, err
+}
+
+func (g *testGateway) EndRead(ctx context.Context, id string) error {
+	return g.copies().EndRead(ctx, id)
+}
+
+// expireReads has the keys of the read grants GrantRead gave so far refused, as when their time ran out.
+func (g *testGateway) expireReads(t *testing.T) {
+	t.Helper()
+	g.mu.Lock()
+	ids := slices.Clone(g.readIDs)
+	g.mu.Unlock()
+	for _, id := range ids {
+		if err := g.EndRead(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// readsGranted are the Authorizations of the read grants GrantRead gave, in order.
+func (g *testGateway) readsGranted() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.reads)
 }
 
 // toGitHub passes a request of the gateway to the stand-in GitHub API set with setGitHub, answering 502 without one.

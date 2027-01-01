@@ -49,6 +49,9 @@ type MeasureRequest struct {
 	Numbers []int
 	// DefaultBranch is the branch measured when the clone's origin/HEAD is not set; "" answers OriginHeadUnset.
 	DefaultBranch string
+	// Authorization is the Authorization header's value of a key that reads origin, used in place of the runner's own
+	// when it is not "". It must never be stored or logged.
+	Authorization string
 }
 
 // Measured is what MeasureMerged read: the squash commits found of the PRs asked for, in the order asked.
@@ -81,11 +84,15 @@ type MeasuredPullRequest struct {
 // within GitMeasureLimit, and counts their changed lines one diff at a time. A PR with no squash commit there is left
 // out of the answer.
 func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measured, error) {
-	clone, err := f.readyClone(ctx, req.Repo, f.Authorization)
+	authorization := f.Authorization
+	if req.Authorization != "" {
+		authorization = req.Authorization
+	}
+	clone, err := f.readyClone(ctx, req.Repo, authorization)
 	if err != nil {
 		return Measured{}, err
 	}
-	measured, squashes, err := f.squashesOnDefaultBranch(ctx, clone, req.DefaultBranch)
+	measured, squashes, err := f.squashesOnDefaultBranch(ctx, clone, authorization, req.DefaultBranch)
 	if err != nil || measured.OriginHeadUnset {
 		return measured, err
 	}
@@ -106,10 +113,10 @@ func (f *Folders) MeasureMerged(ctx context.Context, req MeasureRequest) (Measur
 	return measured, nil
 }
 
-// squashesOnDefaultBranch fetches origin's default branch into clone, or defaultBranch when origin/HEAD is not set, and
-// reads its squash commits by PR number, under the clone's lock.
+// squashesOnDefaultBranch fetches origin's default branch into clone with authorization, or defaultBranch when
+// origin/HEAD is not set, and reads its squash commits by PR number, under the clone's lock.
 func (f *Folders) squashesOnDefaultBranch(
-	ctx context.Context, clone, defaultBranch string,
+	ctx context.Context, clone, authorization, defaultBranch string,
 ) (Measured, map[int]MeasuredPullRequest, error) {
 	unlock, err := worktree.LockClone(ctx, clone)
 	if err != nil {
@@ -124,7 +131,7 @@ func (f *Folders) squashesOnDefaultBranch(
 		measured.Branch = defaultBranch
 	}
 	remoteRef := "refs/remotes/origin/" + measured.Branch
-	if out, err := f.fetch()(ctx, clone, f.Authorization, GitMeasureLimit, "+refs/heads/"+measured.Branch+":"+remoteRef); err != nil {
+	if out, err := f.fetch()(ctx, clone, authorization, GitMeasureLimit, "+refs/heads/"+measured.Branch+":"+remoteRef); err != nil {
 		measured.FetchFailure = commandoutput.FirstLine(out, err)
 	}
 	history, err := worktree.GitStdout(ctx, clone, GitMeasureLimit, "log", "--first-parent",

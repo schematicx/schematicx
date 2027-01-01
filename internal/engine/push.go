@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -30,6 +31,12 @@ type Remote interface {
 	EndRun(ctx context.Context, runID int64) error
 	// EndAllRuns ends every run's grant the gateway holds but those of the runs keep.
 	EndAllRuns(ctx context.Context, keep []int64) error
+	// GrantRead lets a key fetch repo, and nothing else, until EndRead with the answered id or until lifetime has passed
+	// on the gateway's clock, and answers the id and the Authorization header's value of the key. The gateway holds it in
+	// memory only.
+	GrantRead(ctx context.Context, repo string, lifetime time.Duration) (id, authorization string, err error)
+	// EndRead ends the read grant id, so its key fetches nothing more; ending one the gateway does not hold is no error.
+	EndRead(ctx context.Context, id string) error
 }
 
 // ErrNoRemote is the error of every call to origin by an Engine with no Remote.
@@ -51,6 +58,12 @@ func (noRemote) RenewRun(context.Context, factory.RunGrant) (string, error) { re
 func (noRemote) EndRun(context.Context, int64) error { return nil }
 
 func (noRemote) EndAllRuns(context.Context, []int64) error { return nil }
+
+func (noRemote) GrantRead(context.Context, string, time.Duration) (string, string, error) {
+	return "", "", nil
+}
+
+func (noRemote) EndRead(context.Context, string) error { return nil }
 
 func (r *Engine) remote() Remote {
 	if r.Remote != nil {

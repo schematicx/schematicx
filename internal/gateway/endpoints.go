@@ -19,6 +19,8 @@ const (
 	byRunGit
 	// byRunner is the runner itself, with RunnerAuthorization, for the fetches no run makes.
 	byRunner
+	// byReader is a read grant that is no run's (Copies.GrantRead), which may fetch its one repo.
+	byReader
 )
 
 func (w who) allows(caller who) bool { return w&caller != 0 }
@@ -105,7 +107,7 @@ var subissueTools = []string{
 // endpoints are every endpoint the gateway answers. The engine alone reads tickets, issues, Jira and PRs for scheduling and
 // waiting, sets labels, closes and reopens issues, reads logins and grants runs; what a run's tools do is open to runs
 // too, in a run's name, each within the tools and scope its grant covers, and git's copies to a run's git key alone,
-// but for the runner's own fetches.
+// but for the fetches of the runner's own key and of read grants.
 func (s *Server) endpoints() []endpoint {
 	const repo = "/gateway/v1/repos/{owner}/{repo}"
 	const git = GitPrefix + "{owner}/{repo}"
@@ -217,6 +219,8 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "PUT /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.grantRun},
 		{pattern: "DELETE /gateway/v1/runs/{run}/grant", who: byEngine, handle: s.endRun},
 		{pattern: "DELETE /gateway/v1/runs/grants", who: byEngine, handle: s.endAllRuns},
+		{pattern: "PUT /gateway/v1/reads", who: byEngine, handle: s.grantRead},
+		{pattern: "DELETE /gateway/v1/reads/{id}", who: byEngine, handle: s.endRead},
 		{pattern: "POST /gateway/v1/runs/{run}/push", who: byEngine, handle: s.pushRun},
 		{pattern: "GET /gateway/v1/runs/{run}/tool", who: byEngine, handle: s.allowsRunTool},
 		{pattern: "GET /gateway/v1/login", who: byEngine, handle: s.login},
@@ -235,10 +239,10 @@ func (s *Server) endpoints() []endpoint {
 		{pattern: "POST " + jiraPrefix + "/issues", who: byEngine, handle: s.jiraCreateIssue},
 		{pattern: "POST " + jiraPrefix + "/issues/{key}/blockers", who: byEngine, handle: s.jiraAddBlocker},
 		{
-			pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRunGit | byRunner,
+			pattern: "GET " + git + "/info/refs", service: "git-upload-pack", who: byRunGit | byRunner | byReader,
 			handle: s.serveCopies,
 		},
-		{pattern: "POST " + git + "/git-upload-pack", who: byRunGit | byRunner, handle: s.serveCopies},
+		{pattern: "POST " + git + "/git-upload-pack", who: byRunGit | byRunner | byReader, handle: s.serveCopies},
 		{pattern: "GET " + git + "/info/refs", service: "git-receive-pack", who: byRunGit, handle: s.serveCopies},
 		{pattern: "POST " + git + "/git-receive-pack", who: byRunGit, handle: s.serveCopies},
 	}
@@ -283,9 +287,9 @@ func (s *Server) serveEndpoints(list []endpoint) (*http.ServeMux, routes, error)
 			return nil, nil, fmt.Errorf("the gateway's endpoint %s lets runs in but names no tool that covers it",
 				e.pattern)
 		}
-		if isGit(e.pattern) && e.who.allows(byEngine|byRun) || !isGit(e.pattern) && e.who.allows(byRunGit|byRunner) {
+		if isGit(e.pattern) && e.who.allows(byEngine|byRun) || !isGit(e.pattern) && e.who.allows(byRunGit|byRunner|byReader) {
 			return nil, nil, fmt.Errorf("the gateway's endpoint %s lets in a key of the other side: git's copies take "+
-				"a run's git key or the runner's, the API the engine's or a run's", e.pattern)
+				"a run's git key, the runner's or a read key, the API the engine's or a run's", e.pattern)
 		}
 		if rs[e.pattern] == nil {
 			rs[e.pattern] = map[string]endpoint{}

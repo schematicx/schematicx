@@ -121,7 +121,10 @@ func TestWorkData_SurvivesEncodingJSON(t *testing.T) {
 			roundTrip(t, runner.HandedOver{Ref: "refs/runs/7/schematicx/G-1-work", Refused: true, Output: "blocked"})
 		},
 		"MeasureRequest": func(t *testing.T) {
-			roundTrip(t, runner.MeasureRequest{Repo: "acme/widgets", Numbers: []int{7, 9}, DefaultBranch: "main"})
+			roundTrip(t, runner.MeasureRequest{
+				Repo: "acme/widgets", Numbers: []int{7, 9}, DefaultBranch: "main",
+				Authorization: "Basic a-read-key",
+			})
 		},
 		"Measured": func(t *testing.T) {
 			roundTrip(t, runner.Measured{

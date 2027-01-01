@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/gateway"
 )
@@ -18,7 +19,7 @@ import (
 // pathValues fill each wildcard of an endpoint's pattern with a value the endpoint takes: repo is run 1's repo.
 var pathValues = map[string]string{
 	"owner": "acme", "number": "1", "sha": "abc123", "thread": "T1", "run": "1", "label": "bug", "key": "ABC-1",
-	"project": "ABC",
+	"project": "ABC", "id": "abc",
 }
 
 var wildcard = regexp.MustCompile(`\{(\w+)\}`)
@@ -48,7 +49,7 @@ func requestTo(t *testing.T, e gateway.Endpoint) *http.Request {
 }
 
 func lets(e gateway.Endpoint, kind string) bool {
-	return map[string]bool{"engine": e.Engine, "run": e.Run, "git": e.Git, "runner": e.Runner}[kind]
+	return map[string]bool{"engine": e.Engine, "run": e.Run, "git": e.Git, "runner": e.Runner, "reader": e.Reader}[kind]
 }
 
 // wrongKeyFor is a wrong key of a kind of caller e lets in.
@@ -61,7 +62,7 @@ func wrongKeyFor(e gateway.Endpoint) string {
 
 // keyedGateway is a gateway logging to logs whose stand-in GitHub, git's included, counts its requests in calls, with
 // run 1 granted acme/widget, its copies' home, and the keys of the engine, of the engine's calls in run 1's name, of
-// run 1's git and of the runner.
+// run 1's git, of the runner and of a read grant of acme/widget.
 func keyedGateway(t *testing.T, logs io.Writer) (*gateway.Server, *atomic.Int64, string, map[string]http.Header) {
 	t.Helper()
 	var calls atomic.Int64
@@ -78,7 +79,12 @@ func keyedGateway(t *testing.T, logs io.Writer) (*gateway.Server, *atomic.Int64,
 		t.Fatal(err)
 	}
 	grantRun(t, s.Copies(), 1)
+	_, read, err := s.Copies().GrantRead(t.Context(), "acme/widget", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	keys := map[string]http.Header{
+		"reader": {"Authorization": {read}},
 		"engine": {"Authorization": {gateway.EngineAuthorization(s)}},
 		"run":    {"Authorization": {gateway.EngineAuthorization(s)}, gateway.RunHeader: {"1"}},
 		"git":    {"Authorization": {s.Copies().RunAuthorization(1)}},
@@ -98,7 +104,7 @@ func TestServer_RefusesEveryEndpointWithoutAKeyOfACallerItLetsIn(t *testing.T) {
 
 	for _, e := range gateway.Endpoints() {
 		refused := map[string]http.Header{"no key": {}, "a wrong key": {"Authorization": {wrongKeyFor(e)}}}
-		for _, kind := range []string{"engine", "run", "git", "runner"} {
+		for _, kind := range []string{"engine", "run", "git", "runner", "reader"} {
 			if !lets(e, kind) {
 				refused["the key of the "+kind] = keys[kind]
 			}

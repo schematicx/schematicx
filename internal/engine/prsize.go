@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/runner"
@@ -160,7 +161,12 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 		return err
 	}
 	measure := func(req runner.MeasureRequest) (runner.Measured, error) {
-		answer, err := r.act(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req})
+		endRead := func() {}
+		defer func() { endRead() }()
+		answer, err := r.actOnTurn(ctx, ref, runID, runner.ActionRequest{Kind: runner.ActionMeasureMerged, Measure: req},
+			func(asked *runner.ActionRequest) {
+				asked.Measure.Authorization, endRead = r.grantMeasureRead(ctx, repo)
+			})
 		return answer.Measured, failed(answer, err)
 	}
 	req := runner.MeasureRequest{Repo: repo, Numbers: numbers}
@@ -200,6 +206,37 @@ func (r *Engine) measureRepo(ctx context.Context, repo string, numbers []int, pr
 		}
 	}
 	return nil
+}
+
+// readGrantLimit is how long the gateway has to grant or end a read: measuring goes on without a key when the gateway is
+// away, and StopMeasures waits for the end at shutdown.
+const readGrantLimit = 15 * time.Second
+
+// grantMeasureRead is the Authorization of a key that may fetch repo alone for the time limits of one measure action's
+// tries, and the function that ends it. When the gateway grants none, the Authorization is "" and the runner
+// fetches with its own key, if it has one.
+func (r *Engine) grantMeasureRead(ctx context.Context, repo string) (authorization string, end func()) {
+	grantCtx, cancel := context.WithTimeout(ctx, readGrantLimit)
+	defer cancel()
+	// The lifetime starts at the grant, whose answer may take readGrantLimit to arrive before the first try starts.
+	lifetime := readGrantLimit + readOnlyTries*r.actionLimit(runner.ActionMeasureMerged)
+	id, authorization, err := r.remote().GrantRead(grantCtx, repo, lifetime)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.Logger.Warn("grant a read of a repo to measure pull requests; fetching without it", "repo", repo, "err", err)
+		}
+		return "", func() {}
+	}
+	return authorization, func() {
+		if id == "" {
+			return
+		}
+		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readGrantLimit)
+		defer cancel()
+		if err := r.remote().EndRead(endCtx, id); err != nil {
+			r.Logger.Warn("end the read grant of measuring pull requests", "repo", repo, "err", err)
+		}
+	}
 }
 
 // measuringRun is the latest run, and its work item's ref, of the work item of the first of repo's PRs numbers that
