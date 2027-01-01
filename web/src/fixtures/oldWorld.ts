@@ -159,7 +159,9 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     ],
   }),
   item("core", 39, {
-    ...openedBy("jdoe", 13),
+    // From a Jira ticket, with two sub-tasks: the engine sends no issue number for it, only its ticket.
+    issue: 0,
+    ticket: { tracker: "jira", key: "LS-412", url: "https://example.atlassian.net/browse/LS-412" },
     title: "Snap guides between frames",
     repo: LAYOUT,
     station: "build",
@@ -181,11 +183,13 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
     ],
   }),
   item("core", 135, {
+    // From a Linear issue, with one sub-issue.
+    issue: 0,
+    ticket: { tracker: "linear", key: "ENG-212", url: "https://linear.app/example/issue/ENG-212" },
     title: "Team invites by link",
     station: "plan",
     status: "running",
     elapsedSeconds: 0,
-    ...openedBy("apopescu", 11),
     pullRequests: [reviewed(pull(24, "Spec: Team invites by link", true, true), specReviews())],
   }),
   { ...mergedWithSpec(127, "Webhook retries with backoff", 129, 16, [reviewedAt(8, 42), reviewedAt(8, 43), reviewedAt(8, 46), reviewedAt(8, 51)]), ...openedBy("jdoe", 6) },
@@ -196,8 +200,8 @@ const OLD_WORK_ITEMS: WorkItemWire[] = [
 ];
 
 /** The old world's scenes that change what Go's API sends; the old page's other scenes change nothing here. */
-export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty" | "one-floor";
-const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty", "one-floor"];
+export type OldScene = "agents" | "prs-only" | "spawns-back" | "overview" | "layout" | "layout-moved" | "held" | "empty" | "one-floor" | "linear-failed";
+const OLD_SCENES: readonly OldScene[] = ["agents", "prs-only", "spawns-back", "overview", "layout", "layout-moved", "held", "empty", "one-floor", "linear-failed"];
 
 /** The old page's `?scene=a,b` read as OldScenes; a name it does not know is dropped, as the old page drops it. */
 export function oldScenes(search: string): OldScene[] {
@@ -213,6 +217,13 @@ const held = (issue: number, title: string, blockers: number[]): WorkItemWire =>
   return wire;
 };
 const HELD: WorkItemWire[] = [held(61, "Show seat usage per team", [12]), held(62, "Bill seats per team", [12, 14])];
+
+const failedPlan = ({ elapsedSeconds: _running, ...wire }: WorkItemWire): WorkItemWire => ({
+  ...wire,
+  status: "failed",
+  startedAt: waitedSince(3),
+  failReason: "Claude stopped without finishing the plan",
+});
 
 const DESIGN_DIFFS: Record<number, readonly [number, number]> = { 141: [214, 38], 130: [214, 38], 22: [96, 0], 18: [96, 0] };
 const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
@@ -237,6 +248,7 @@ const asDesigned = (wire: WorkItemWire, startedAt: string): WorkItemWire => ({
 // `held`: HELD join core's work items.
 // `empty`: no work item on any floor.
 // `one-floor`: no work item changes; GET /api/factories lists only core (oldFactories).
+// `linear-failed`: C-135, from a Linear issue, failed at Plan, so the Inbox lists it.
 const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
   switch (scene) {
     case "agents":
@@ -259,6 +271,8 @@ const withScene = (items: WorkItemWire[], scene: OldScene): WorkItemWire[] => {
       return [...items, ...HELD];
     case "empty":
       return [];
+    case "linear-failed":
+      return items.map((wire) => (wire.id === "C-135" ? failedPlan(wire) : wire));
   }
 };
 
@@ -319,7 +333,11 @@ const OLD_RUNS: Record<string, OldRun[]> = {
 // `agents`: #118's runs as the old world's AGENTS_118 has them: Review, then Fix, then Review again, underway.
 const AGENTS_118_RUNS: OldRun[] = [...OLD_RUNS["C-118"]!.slice(0, -1), ran("review", 12, 11), ran("fix", 12, 25, 25), underway("review", 12, 50)];
 
+// `linear-failed`: C-135's Plan failed when its wait began, 3 minutes before the clock.
+const FAILED_135_RUNS: OldRun[] = [...OLD_RUNS["C-135"]!.slice(0, -1), { ...ran("plan", 13, 45), state: "failed" }];
+
 function runsOf(id: string, scenes: readonly OldScene[]): OldRun[] {
+  if (id === "C-135" && scenes.includes("linear-failed")) return FAILED_135_RUNS;
   return id === "C-118" && scenes.includes("agents") ? AGENTS_118_RUNS : (OLD_RUNS[id] ?? []);
 }
 
@@ -366,6 +384,14 @@ const OLD_SUB_ISSUES: Record<string, RunEntryWire[]> = {
     { kind: "subissue", action: "planned", number: 133, title: "Backfill prorated invoices", at: CLOCK },
     { kind: "subissue", action: "planned", number: 134, title: "Show proration on the billing page", at: CLOCK },
     { kind: "subissue", action: "merged", number: 132, title: "Docs for proration", at: CLOCK },
+  ],
+  // Jira sub-tasks and a Linear sub-issue, with the key and URL the engine doesn't send yet.
+  "C-39": [
+    { kind: "subissue", action: "merged", number: 413, key: "LS-413", url: "https://example.atlassian.net/browse/LS-413", title: "Snap to frame centres", at: CLOCK },
+    { kind: "subissue", action: "planned", number: 414, key: "LS-414", url: "https://example.atlassian.net/browse/LS-414", title: "Hold Alt to turn snapping off", at: CLOCK },
+  ],
+  "C-135": [
+    { kind: "subissue", action: "planned", number: 213, key: "ENG-213", url: "https://linear.app/example/issue/ENG-213", title: "Invite link expiry", at: CLOCK },
   ],
 };
 

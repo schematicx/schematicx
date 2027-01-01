@@ -797,6 +797,19 @@ test("Given the fixtures' inbox route When it opens Then it lists exactly the wa
   expect(screen.queryByTestId("inbox-row-C-118")).toBeNull();
 });
 
+test("Given the linear-failed scene When the inbox opens Then the row of C-135 shows Linear's mark with ENG-212", async () => {
+  // Given
+  window.location.hash = "#inbox";
+
+  // When
+  render(<App api={fakeApi(parseRoute("#inbox"), ["linear-failed"])} />);
+
+  // Then
+  const row = await screen.findByTestId("inbox-row-C-135");
+  const mark = row.parentElement!.querySelector('.row-links [data-testid="linear-mark"]');
+  expect(mark?.closest(".tracker-link")?.textContent).toBe("ENG-212");
+});
+
 test("Given the fixtures' inbox route When the row of C-39 is clicked Then the hash names its work item with the way back to Work items", async () => {
   // Given
   const hash = ROUTES.find((route) => route.name === "inbox")!.hash;
@@ -949,4 +962,35 @@ test("Given the old world's #issues with Running chosen When the Floor menu open
     ["core", "2"],
     ["minimal", "2"],
   ]);
+});
+
+test("Given the fixtures' C-39 from Jira ticket LS-412 When its page opens Then it shows Jira's mark, the Jira source line and the ticket in Issues", async () => {
+  // Given
+  const hash = "#work-item/C-39";
+
+  // When
+  renderFixturesPage(hash);
+
+  // Then
+  const source = await screen.findByTestId("ticket-source");
+  expect(source.textContent).toBe("LS-412 · Jira");
+  const mark = document.querySelector('.ticket-links [data-testid="jira-mark"]');
+  expect(mark?.closest(".tracker-link")?.textContent).toBe("LS-412");
+  const issues = screen.getByRole("region", { name: "Issues" });
+  expect([...issues.querySelectorAll(".link-number")].map((n) => n.textContent)).toEqual(["LS-412", "LS-413", "LS-414"]);
+  expect(within(issues).queryByTestId("issues-none")).toBeNull();
+});
+
+test("Given the fixtures' C-135 from Linear issue ENG-212 When its page opens Then it shows Linear's mark with ENG-212", async () => {
+  // Given
+  const hash = "#work-item/C-135";
+
+  // When
+  renderFixturesPage(hash);
+
+  // Then
+  const source = await screen.findByTestId("ticket-source");
+  expect(source.textContent).toBe("ENG-212 · Linear");
+  const mark = document.querySelector('.ticket-links [data-testid="linear-mark"]');
+  expect(mark?.closest(".tracker-link")?.textContent).toBe("ENG-212");
 });

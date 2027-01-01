@@ -278,6 +278,19 @@ test("Given a run that planned, merged and skipped sub-issues When mapped Then e
   ]);
 });
 
+test("Given a Jira sub-task with a key and url When mapped Then its sub-issue link has that key and url", () => {
+  // Given
+  const at = "2026-12-03T14:30:00Z";
+  const url = "https://example.atlassian.net/browse/LS-413";
+  const wire = detail({}, [{ kind: "subissue", action: "merged", number: 413, key: "LS-413", url, title: "Snap to frame centres", at }]);
+
+  // When
+  const { workItem } = toPageWorkItem(wire, FACTORY);
+
+  // Then
+  expect(workItem.subIssues).toEqual([{ number: 413, key: "LS-413", title: "Snap to frame centres", url, done: true }]);
+});
+
 test("Given a sub-issue whose link failed on both filings When mapped Then it is not listed", () => {
   // Given
   const at = "2026-12-03T14:30:00Z";

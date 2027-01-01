@@ -14,6 +14,7 @@ const OLD_SCENE_PAGES: Record<OldScene, string> = {
   held: "#overview/factory=core",
   empty: "#issues",
   "one-floor": "#overview",
+  "linear-failed": "#inbox",
 };
 // go-floors, which overviewWorldOf reads, keeps Go's sample floors in the old world.
 const SCENES = [...Object.entries(OLD_SCENE_PAGES), ["go-floors", "#overview/factory=full"]] as const;

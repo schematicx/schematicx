@@ -25,10 +25,13 @@ export interface ActivityEvent {
   factory: string;
   /** The sentence that tells what happened, such as "moved from build to review". */
   text: string;
+  /** The work item's Jira or Linear ticket; absent, the GitHub issue from `repo` and `number`. */
+  ticket?: WorkItemLink;
 }
 
-/** The event's GitHub issue as a link, the way a work item's snapshot lists it; none for a work item without an issue. */
+/** The event's ticket as a link, the way a work item's snapshot lists it: its Jira or Linear ticket, else its GitHub issue; none without either. */
 export function eventLinks(event: ActivityEvent): WorkItemLink[] {
+  if (event.ticket !== undefined) return [event.ticket];
   const url = issueUrl(event);
   return url === null ? [] : [{ tracker: "github", key: `${event.repo}#${event.number}`, url }];
 }
@@ -340,12 +343,23 @@ export function activityHash(route: ActivityRoute): string {
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
+function isTicketWire(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const wire: Record<string, unknown> = { ...value };
+  return [wire['tracker'], wire['key'], wire['url']].every(isString);
+}
+
 function isActivityEventWire(value: unknown): value is ActivityEventWire {
   if (typeof value !== "object" || value === null) return false;
   const wire: Record<string, unknown> = { ...value };
   const texts = [wire['at'], wire['kind'], wire['workItem'], wire['factory'], wire['repo'], wire['title'], wire['text']];
   const number = wire['issueNumber'];
-  return texts.every(isString) && !Number.isNaN(Date.parse(String(wire['at']))) && (number === undefined || typeof number === "number");
+  return (
+    texts.every(isString) &&
+    !Number.isNaN(Date.parse(String(wire['at']))) &&
+    (number === undefined || typeof number === "number") &&
+    (wire['ticket'] === undefined || isTicketWire(wire['ticket']))
+  );
 }
 
 /** A `GET /api/activity` event as the page reads it: `at` in epoch ms, the work item's ref as both its id and label. */
@@ -361,6 +375,7 @@ export function activityEvent(wire: ActivityEventWire): ActivityEvent {
     text: wire.text,
   };
   if (wire.issueNumber !== undefined) event.number = wire.issueNumber;
+  if (wire.ticket !== undefined) event.ticket = wire.ticket;
   return event;
 }
 

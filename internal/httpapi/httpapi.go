@@ -368,6 +368,14 @@ func storedStatus(r *factory.Run) factory.Status {
 // needsInput is the status of a work item whose latest run waits for the person's reply.
 const needsInput = "needs-input"
 
+// toTicketWire shows t when it is in a tracker other than GitHub, whose issues are shown by their number, else nil.
+func toTicketWire(t *factory.Ticket) *ticketWire {
+	if t == nil || t.Tracker == github.Tracker {
+		return nil
+	}
+	return &ticketWire{Tracker: t.Tracker, Key: t.Key, URL: t.URL}
+}
+
 // toWorkItemWire shows item at the state of r, its latest run: running, also while r waits on its spawns, needs-input
 // while r waits for the person or item is held by wait, done or failed, with its pull request pr, nil for none.
 func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sqlite.PullRequest, now time.Time) workItemWire {
@@ -394,9 +402,7 @@ func toWorkItemWire(item factory.WorkItem, r *factory.Run, wait heldWait, pr *sq
 	if t := item.Ticket; wire.Issue != 0 && t.Author != "" {
 		wire.OpenedBy, wire.OpenedAt = t.Author, formatTime(t.CreatedAt)
 	}
-	if t := item.Ticket; t != nil && t.Tracker != github.Tracker {
-		wire.Ticket = &ticketWire{Tracker: t.Tracker, Key: t.Key, URL: t.URL}
-	}
+	wire.Ticket = toTicketWire(item.Ticket)
 	if r.Status == factory.RunFailed {
 		wire.FailReason = r.FailureReason
 	}
