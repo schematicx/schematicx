@@ -1,6 +1,7 @@
 package agentcli_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,62 @@ func TestCodexArgs_ResumesTheThreadBeforeTheStdinPrompt(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("codexArgs (-want +got):\n%s", diff)
+	}
+}
+
+func TestClaudeArgs_GivesOnlyTheBuiltInToolsTheStationLists(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		tools     []string
+		session   string
+		wantTools string
+		wantTail  []string
+	}{
+		{
+			name:      "station without tools",
+			tools:     []string{"Read", "Grep", "Glob", "mcp__schematicx__report", "mcp__schematicx__finish"},
+			wantTools: "Read,Grep,Glob",
+		},
+		{
+			name:      "station with Edit, Write and Bash",
+			tools:     []string{"Read", "Grep", "Glob", "Edit", "Write", "Bash", "mcp__schematicx__finish", "mcp__db__query"},
+			wantTools: "Read,Grep,Glob,Edit,Write,Bash",
+		},
+		{
+			name:      "station with a Bash pattern",
+			tools:     []string{"Read", "Grep", "Glob", "Bash(git:*)", "Bash(go test:*)", "mcp__schematicx__finish"},
+			wantTools: "Read,Grep,Glob,Bash",
+		},
+		{
+			name:      "resumed session",
+			tools:     []string{"Read", "Grep", "Glob", "mcp__schematicx__finish"},
+			session:   "s-1",
+			wantTools: "Read,Grep,Glob",
+			wantTail:  []string{"--resume", "s-1"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given a station's tools, an MCP config and a model
+			tools := tc.tools
+
+			// When building claude's arguments
+			got := agentcli.ClaudeArgs(tools, "cfg.json", "opus", tc.session)
+
+			// Then --allowedTools keeps every entry and --tools names only the built-in tools, each once
+			want := append([]string{
+				"-p", "--output-format", "stream-json", "--verbose",
+				"--tools", tc.wantTools, "--allowedTools", strings.Join(tc.tools, ","),
+				"--mcp-config", "cfg.json", "--strict-mcp-config", "--model", "opus",
+			}, tc.wantTail...)
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("ClaudeArgs (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

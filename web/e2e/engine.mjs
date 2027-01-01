@@ -112,7 +112,7 @@ export default async function globalSetup() {
       SCHEMATICX_GITHUB_GIT_ROOT: github,
     };
     const token = init(binary, home, clone, env);
-    // init checks claude with `claude -p ok` by design; only a start from the engine itself counts.
+    // init runs claude once to check it, by design; only a start from the engine itself counts.
     rmSync(claude.marker, { force: true });
     seedDatabase(path.join(home, "schematicx.db"));
     server = start(binary, home, env);

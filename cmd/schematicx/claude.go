@@ -12,7 +12,8 @@ import (
 
 var claudeCheckTimeout = 10 * time.Second
 
-// claudeStatus runs `claude -p ok` and returns one line saying whether claude is ready or what the user should do.
+// claudeStatus runs `claude -p ok` with --tools, which every station turn passes, and returns one line saying whether
+// claude is ready or what the user should do.
 func claudeStatus(ctx context.Context) string {
 	path, err := exec.LookPath("claude")
 	if err != nil {
@@ -21,7 +22,7 @@ func claudeStatus(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, claudeCheckTimeout)
 	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, path, "-p", "ok") //nolint:gosec // claude is the binary found on PATH, run with fixed arguments and no shell
+	cmd := exec.CommandContext(ctx, path, "-p", "ok", "--tools", "Read,Grep,Glob") //nolint:gosec // claude is the binary found on PATH, run with fixed arguments and no shell
 	cmd.Stderr = &stderr
 	// A grandchild holding stderr open must not keep Wait blocked past the timeout.
 	cmd.WaitDelay = time.Second
@@ -29,6 +30,8 @@ func claudeStatus(ctx context.Context) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return fmt.Sprintf("claude timed out after %v: run `claude` once and sign in", claudeCheckTimeout)
+	case err != nil && strings.Contains(stderr.String(), "unknown option") && strings.Contains(stderr.String(), "--tools"):
+		return "claude is too old, it has no --tools option: run `claude update`"
 	case err != nil:
 		detail := firstLine(stderr.String())
 		if detail == "" {

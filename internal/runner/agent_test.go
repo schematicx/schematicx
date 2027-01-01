@@ -128,7 +128,8 @@ func TestAgentsStart_GivesClaudeItsArgumentsAndEnvironment(t *testing.T) {
 		t.Fatalf("StartFailure = %q", end.StartFailure)
 	}
 	wantArgs := []string{
-		"-p", "--output-format", "stream-json", "--verbose", "--allowedTools", "Read,mcp__schematicx__finish",
+		"-p", "--output-format", "stream-json", "--verbose", "--tools", "Read",
+		"--allowedTools", "Read,mcp__schematicx__finish",
 		"--mcp-config", `{"mcpServers":{"schematicx":{"type":"http","url":"http://127.0.0.1:1/mcp/tok"}}}`,
 		"--strict-mcp-config", "--model", "opus", "--resume", "s-1",
 	}

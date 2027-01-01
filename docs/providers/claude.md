@@ -8,7 +8,7 @@ Stations with `provider: claude`, the default, run on Claude Code's CLI. For eac
 2. Sign in, as the user that runs Schematicx, in one of two ways:
    - **With a Claude account:** run `claude` and follow its login.
    - **With an API key:** set `ANTHROPIC_API_KEY` in the environment Schematicx starts in. Schematicx passes its environment on to `claude`.
-3. Check it works: `claude -p "say ok"` should answer from the same shell.
+3. Check it works: `claude -p "say ok" --tools Read,Grep,Glob` should answer from the same shell. When it says `unknown option '--tools'`, Claude Code is too old for Schematicx, which passes that option on every turn: run `claude update`.
 
 ## Terms and usage
 
