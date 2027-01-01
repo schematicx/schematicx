@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/worktree"
 )
 
@@ -195,20 +196,25 @@ func configValue(ctx context.Context, dir string, args ...string) (string, error
 	return strings.TrimSpace(out), nil
 }
 
-// needIdentity fails, saying what to set, when git's settings name no user.name or user.email to commit with in dir,
-// a folder of repo. git may guess them from the machine instead, but only on some machines.
-func (f *Folders) needIdentity(ctx context.Context, repo, dir string) error {
-	name, nameErr := worktree.Git(ctx, dir, "config", "--get", "user.name")
-	email, emailErr := worktree.Git(ctx, dir, "config", "--get", "user.email")
-	if nameErr == nil && emailErr == nil && strings.TrimSpace(name) != "" && strings.TrimSpace(email) != "" {
-		return nil
+// missingIdentity is, for each of user.name and user.email that git's settings in dir, read with env (git's own
+// environment when nil), give no value, the key and factory.CommitName or factory.CommitEmail; git may guess them from
+// the machine instead, but only on some machines. A key git has is left out, so what the person set wins.
+func missingIdentity(ctx context.Context, dir string, env []string) ([][2]string, error) {
+	var missing [][2]string
+	for _, key := range [][2]string{{"user.name", factory.CommitName}, {"user.email", factory.CommitEmail}} {
+		cmd := worktree.Command(ctx, dir, "config", "--get", key[0])
+		if env != nil {
+			cmd.Env = env
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil && exitCode(err) != 1 {
+			return nil, fmt.Errorf("read %s: %s", key[0], commandoutput.FirstLine(string(out), err))
+		}
+		if strings.TrimSpace(string(out)) == "" {
+			missing = append(missing, key)
+		}
 	}
-	where := ""
-	if c, ok := f.config(repo); ok && c.Path != "" {
-		where = ", or in " + c.Path
-	}
-	return fmt.Errorf("git has no name and e-mail to commit with: set user.name and user.email with git config "+
-		"--global%s", where)
+	return missing, nil
 }
 
 // repoHooksPath is the old clone's own core.hooksPath as a path inside the repo, or "" when it has none or it names a

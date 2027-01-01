@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,5 +151,52 @@ func TestSubissueFlow_PlanFilesSubIssuesAndBuildMergesEachThroughASpawnedImpleme
 	}}
 	if diff := cmp.Diff(want, blockers); diff != "" {
 		t.Errorf("blocked_by posts (-want +got):\n%s", diff)
+	}
+}
+
+func TestSubissueFlow_MergesEachSubIssueAsSchematicxWhenGitNamesNobody(t *testing.T) {
+	// Given no global or system git settings, an old clone that names nobody to commit as, G-1 at plan on issue #7, a
+	// plan agent that files sub-issues, a build agent that spawns implement for each and merges their branches with
+	// merge_subissue, and implement agents that each leave one file uncommitted
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	gh := newSubIssuesGitHub()
+	f := subissueFlowFixture(t, gh)
+	gitIn(t, f.personClone, "config", "--unset", "user.name")
+	gitIn(t, f.personClone, "config", "--unset", "user.email")
+	dir := t.TempDir()
+	script := strings.NewReplacer(
+		"CREATE_LABEL", subissueArgs("Add the label"),
+		"CREATE_STYLE", subissueArgs("Style the button"),
+		"DIR", dir,
+	).Replace(subissueFlowClaude)
+	fakeClaudeStream(t, f.engine, "success.jsonl", script)
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then every merge succeeded, Build's last finish was accepted and G-1 reached the end, with each sub-issue's
+	// commit and merge by Schematicx
+	for _, n := range []string{"20", "21", "22"} {
+		if merge := readToolAnswer(t, filepath.Join(dir, "merge-"+n)); merge.IsError {
+			t.Errorf("merge of #%s = %+v, want it merged", n, merge)
+		}
+	}
+	if last := readToolAnswer(t, filepath.Join(dir, "finish")); last.IsError {
+		t.Errorf("last finish = %+v, want it accepted", last)
+	}
+	if d := detail(t, f.store); d.Run == nil || d.Run.Status != factory.RunDone || d.Run.Finish.Next != factory.End {
+		t.Errorf("G-1's latest run = %+v, want Build's done and going to the end", d.Run)
+	}
+	identities := strings.Fields(gitIn(t, f.clone, "log", "--format=%an|%ae|%cn|%ce", "main..refs/heads/"+branch))
+	if len(identities) != 6 {
+		t.Errorf("commits on %s = %v, want a commit and a merge for each of three sub-issues", branch, identities)
+	}
+	for _, id := range identities {
+		if id != "Schematicx|schematicx@example.com|Schematicx|schematicx@example.com" {
+			t.Errorf("commit on %s by %q, want Schematicx as author and committer", branch, id)
+		}
 	}
 }
