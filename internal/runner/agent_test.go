@@ -495,3 +495,40 @@ func TestAgentsStart_CommitsAsTheIdentityARelativeSystemPathNamesInEachWorktree(
 		}
 	}
 }
+
+func TestAgentsStart_CommitsAsSchematicxWhenSystemSettingsNamedLikeTheRunnersFileNameNobody(t *testing.T) {
+	// Given system settings in the runner's home, named like the runner's own file, that forbid a made-up identity
+	// and name none, and a claude that commits
+	agents := newAgents(t)
+	system := filepath.Join(agents.Folders.Home, "agents-team.gitconfig")
+	if err := os.MkdirAll(agents.Folders.Home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(system, []byte("[user]\n\tuseConfigOnly = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	t.Setenv("GIT_CONFIG_SYSTEM", system)
+	repo := filepath.Join(t.TempDir(), "repo")
+	agents.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\nset -e\ngit init --quiet '" + repo + "'\ncd '" + repo + "'\n" +
+		"git commit --quiet --allow-empty -m work\ncat <<'EOF'\n" + claudeLines + "EOF\n"
+	if err := os.WriteFile(agents.ClaudeCommand, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// When its turn runs
+	_, end := runTurn(t, agents, runner.TurnRequest{
+		RunID: 7, Ref: "G-1", Provider: factory.ProviderClaude, Prompt: "Do it.", TimeLimit: time.Minute,
+	})
+
+	// Then the commit's author and committer are Schematicx
+	if end.StartFailure != "" || end.ExitFailed {
+		t.Fatalf("turn's end = %+v, want it done", end)
+	}
+	want := "Schematicx <schematicx@example.com> Schematicx <schematicx@example.com>"
+	if got := gitIn(t, repo, []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"}); got != want {
+		t.Errorf("author and committer = %q, want %q", got, want)
+	}
+}

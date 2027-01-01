@@ -23,12 +23,13 @@ import (
 // Turns whose system settings are in different files get files of their own, as they can run at the same time.
 func systemConfig(ctx context.Context, env []string, home, dir string, log *slog.Logger) (string, error) {
 	system := systemConfigPath(ctx, env, dir, log)
-	if own, _ := filepath.Match("agents-*.gitconfig", filepath.Base(system)); own && filepath.Dir(system) == filepath.Clean(home) {
-		return system, nil // started by an agent of this home, whose file has the fallback already
+	content := "[user]\n\tname = " + factory.CommitName + "\n\temail = " + factory.CommitEmail + "\n"
+	//nolint:gosec // the file git itself reads its system settings from
+	if old, err := os.ReadFile(system); err == nil && strings.HasPrefix(string(old), content) {
+		return system, nil // it has the fallback already, as when an agent started this runner
 	}
 	sum := sha256.Sum256([]byte(system))
 	path := filepath.Join(home, fmt.Sprintf("agents-%x.gitconfig", sum[:8]))
-	content := "[user]\n\tname = " + factory.CommitName + "\n\temail = " + factory.CommitEmail + "\n"
 	if system != "" {
 		content += "[include]\n\tpath = \"" + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(system) + "\"\n"
 	}
