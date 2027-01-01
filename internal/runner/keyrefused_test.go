@@ -151,7 +151,8 @@ func TestLocal_LogsEveryFailureThatIsNotARefusedKey(t *testing.T) {
 	logged, returned, cancel := failingRunner(t, jobs, clock)
 
 	// When every loop tries several times within a minute
-	waitUntil(t, "several failed tries", jobs.triedAtLeast(5, [3]int{}))
+	// Seven tries give five logged failures: the first announcement succeeds and the last try may not be logged yet.
+	waitUntil(t, "several failed tries", jobs.triedAtLeast(7, [3]int{}))
 	cancel()
 	err := <-returned
 
