@@ -30,7 +30,7 @@ func claudeStatus(ctx context.Context) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return fmt.Sprintf("claude timed out after %v: run `claude` once and sign in", claudeCheckTimeout)
-	case err != nil && strings.Contains(stderr.String(), "unknown option '--tools'"):
+	case err != nil && strings.Contains(stderr.String(), "unknown option") && strings.Contains(stderr.String(), "--tools"):
 		return "claude is too old, it has no --tools option: run `claude update`"
 	case err != nil:
 		detail := firstLine(stderr.String())

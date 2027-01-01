@@ -24,6 +24,7 @@ for arg; do
 done
 echo ok
 `
+	claudeTooOldUnquoted = "#!/bin/sh\necho 'error: unknown option: --tools' >&2\nexit 1\n"
 )
 
 // TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude. Started with
@@ -113,15 +114,22 @@ func TestInit_TellsToSignInAndStillCreatesTheHomeWhenClaudeFails(t *testing.T) {
 }
 
 func TestInit_TellsToUpdateAClaudeThatDoesNotKnowTheToolsOption(t *testing.T) {
-	// Given a claude that answers but refuses --tools, which every station turn passes
-	fakeClaude(t, claudeTooOld)
+	for name, script := range map[string]string{
+		"option quoted":     claudeTooOld,
+		"option not quoted": claudeTooOldUnquoted,
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Given a claude that refuses --tools, which every station turn passes
+			fakeClaude(t, script)
 
-	// When running init
-	_, stdout := initForClaude(t)
+			// When running init
+			_, stdout := initForClaude(t)
 
-	// Then stdout tells to update Claude Code
-	if !strings.Contains(stdout, "claude is too old") || !strings.Contains(stdout, "claude update") {
-		t.Errorf("stdout %q does not tell to update Claude Code", stdout)
+			// Then stdout tells to update Claude Code
+			if !strings.Contains(stdout, "claude is too old") || !strings.Contains(stdout, "claude update") {
+				t.Errorf("stdout %q does not tell to update Claude Code", stdout)
+			}
+		})
 	}
 }
 
