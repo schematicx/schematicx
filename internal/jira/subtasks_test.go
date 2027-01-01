@@ -214,6 +214,45 @@ func TestTracker_CreateSubTaskWithMayExistFindsTheSubTaskOfTheEarlierCallWithout
 	}
 }
 
+func TestTracker_CreateSubTaskWithMayExistCreatesNoneWhenTheEarlierOneIsNotShown(t *testing.T) {
+	// Given a Jira that shows no sub-task of an earlier call with attempt ATTEMPT1
+	fake, tracker := subTaskSite(t)
+
+	// When creating the sub-task with that attempt, as one that may exist
+	created, err := tracker.CreateSubTask(t.Context(), "ABC-1",
+		ticket.NewSubTask{Title: "Add the label", Text: "Add it.", Attempt: "ATTEMPT1", MayExist: true})
+
+	// Then no ticket is answered, with an error wrapping ticket.ErrMayExist, and none is created
+	if !errors.Is(err, ticket.ErrMayExist) || created.Key != "" {
+		t.Errorf("CreateSubTask = %+v, %v; want no ticket and ticket.ErrMayExist", created, err)
+	}
+	if subs := subTasksOf(fake, "ABC-1"); len(subs) != 0 {
+		t.Errorf("sub-tasks = %q, want none", subs)
+	}
+}
+
+func TestTracker_CreateSubTaskWithMayExistTellsAFailedLookFromASubTaskNotShown(t *testing.T) {
+	// Given a Jira that does not answer whose account the access is, which the look for the earlier sub-task needs
+	fake, _ := subTaskSite(t)
+	tracker := jira.NewTracker(namelessAccess{fake}, site)
+
+	// When creating a sub-task as one that may exist
+	_, err := tracker.CreateSubTask(t.Context(), "ABC-1",
+		ticket.NewSubTask{Title: "Add the label", Text: "Add it.", Attempt: "ATTEMPT1", MayExist: true})
+
+	// Then the look's failure is answered, without ticket.ErrMayExist
+	if !errors.Is(err, errNameless) || errors.Is(err, ticket.ErrMayExist) {
+		t.Errorf("CreateSubTask = %v, want the look's failure without ticket.ErrMayExist", err)
+	}
+}
+
+var errNameless = errors.New("no account")
+
+// namelessAccess is a Jira that fails to answer the access's account.
+type namelessAccess struct{ *jiratest.API }
+
+func (namelessAccess) Myself(context.Context) (string, error) { return "", errNameless }
+
 // hidingSubTasks is a Jira whose issues name no sub-task yet.
 type hidingSubTasks struct{ *jiratest.API }
 

@@ -121,7 +121,8 @@ type NewSubTask struct {
 	// After is what Newest answered before the first call with Attempt, so the look for the ticket ends there; "" lets it
 	// go on through every ticket.
 	After string
-	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first.
+	// MayExist tells that an earlier call with the same Attempt may have created the ticket, so it is looked for first. A
+	// tracker that cannot rule out that it still appears creates none, and answers an error wrapping ErrMayExist.
 	MayExist bool
 }
 

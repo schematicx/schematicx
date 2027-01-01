@@ -53,11 +53,11 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 			log.Warn("leave open a sub-task in another repo than its parent's", "sub_task", sub.Key)
 			continue
 		}
-		done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
+		reason := ticket.Completed
 		if skipped[strings.ToLower(sub.Key)] {
-			done.Reason = ticket.NotPlanned
+			reason = ticket.NotPlanned
 		}
-		if err := r.Tickets.SetState(ctx, sub.Key, done); err != nil {
+		if err := setSubTaskDone(ctx, r.Tickets, sub.Key, reason); err != nil {
 			log.Error("close a sub-task of a merged work item", "sub_task", sub.Key, "err", err)
 		}
 	}

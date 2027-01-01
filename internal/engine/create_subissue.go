@@ -46,9 +46,13 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		return s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title
 	}
 	i := slices.IndexFunc(subs, sameTitle)
-	// Jira makes a sub-task by creating it, so one whose answer was lost is listed here before its blockers are linked.
-	unfinished := i >= 0 && mayExist && isJiraKey(subs[i].Key)
-	if i >= 0 && !unfinished {
+	alreadyExists := func(sub factory.Ticket) ToolResult {
+		return ToolResult{Text: fmt.Sprintf("%s %s already exists as a sub-issue; it is not filed again.",
+			s.subTaskName(sub.Key), sub.Title)}
+	}
+	// A lost Jira sub-task is listed before its blockers are linked, and only its marker tells it from a namesake.
+	pendingJira := mayExist && isJiraKey(s.run.TicketKey)
+	if i >= 0 && !pendingJira {
 		existing := subs[i]
 		if j := slices.IndexFunc(subs, func(sub factory.Ticket) bool {
 			return sameTitle(sub) && keyNumber(sub.Key) == unlinked
@@ -60,8 +64,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 				return ToolResult{}, err
 			}
 		}
-		return ToolResult{Text: fmt.Sprintf("%s %s already exists as a sub-issue; it is not filed again.",
-			s.subTaskName(existing.Key), existing.Title)}, nil
+		return alreadyExists(existing), nil
 	}
 	blockers := make([]string, 0, len(in.BlockedBy))
 	for _, n := range in.BlockedBy {
@@ -75,12 +78,7 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		blockers = append(blockers, blocker.Key)
 	}
-	switch {
-	case unfinished:
-		sub := subs[i]
-		sub.Title = in.Title
-		return s.linkSubissue(ctx, tracker, sub, blockers)
-	case unlinked != 0:
+	if unlinked != 0 {
 		return s.linkSubissue(ctx, tracker, factory.Ticket{Key: s.keyInTicketScope(unlinked), Title: in.Title}, blockers)
 	}
 	if !mayExist {
@@ -126,8 +124,18 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return ToolResult{}, err
 		}
 		closed := closedSubissue(s.subTaskName(created.Key), in.Title)
-		closed.Text += " Filing the task again creates a new issue."
+		if i < 0 {
+			closed.Text += " Filing the task again creates a new issue."
+		}
 		return closed, nil
+	case errors.Is(err, ticket.ErrMayExist) && pendingJira && i >= 0:
+		return alreadyExists(subs[i]), nil
+	case errors.Is(err, ticket.ErrMayExist) && isJiraKey(s.run.TicketKey):
+		return refused(fmt.Sprintf("create_subissue could not confirm whether the tracker created the issue, so it may "+
+			"exist: %s. File the task again with the same title, which looks for that issue and creates no second one. If "+
+			"that fails too, stop the run and name the task, the tracker's reason and the way on: a person can add a "+
+			"sub-task with this title and its blockers to %s, and filing the task again then answers it.",
+			oneLine(err), s.subTaskName(s.run.TicketKey))), nil
 	case errors.Is(err, ticket.ErrMayExist):
 		return refused(fmt.Sprintf("create_subissue could not confirm whether the tracker created the issue, so it may "+
 			"exist: %s. File the task again with the same title, which looks for that issue before creating one. If that "+

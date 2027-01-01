@@ -826,7 +826,7 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 	}
 	err := s.engine.Labels.AddLabel(ctx, sub.Key, label)
 	if errors.Is(err, ticket.ErrUnsupported) && s.engine.Tickets != nil {
-		err = s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+		err = setSubTaskDone(ctx, s.engine.Tickets, sub.Key, ticket.Completed)
 		if err != nil && !errors.Is(err, ticket.ErrNoFittingMove) {
 			return fmt.Sprintf(" %s could not be set done: %s", s.subTaskName(sub.Key),
 				commandoutput.FirstLine(err.Error(), err))
@@ -838,6 +838,21 @@ func (s ToolSet) addDoneLabel(ctx context.Context, sub factory.Ticket, label str
 			commandoutput.FirstLine(err.Error(), err))
 	}
 	return ""
+}
+
+// setSubTaskDone sets the sub-task with key done for reason. A Jira sub-task whose workflow offers no move to done from
+// where it is goes in progress first; one that then still gets no such move stays there, with an error wrapping
+// ticket.ErrNoFittingMove.
+func setSubTaskDone(ctx context.Context, tickets TicketTracker, key string, reason ticket.DoneReason) error {
+	done := ticket.StateChange{State: factory.Done, Reason: reason}
+	err := tickets.SetState(ctx, key, done)
+	if !errors.Is(err, ticket.ErrNoFittingMove) || !isJiraKey(key) {
+		return err
+	}
+	if err := tickets.SetState(ctx, key, ticket.StateChange{State: factory.InProgress}); err != nil {
+		return err
+	}
+	return tickets.SetState(ctx, key, done)
 }
 
 func (s ToolSet) recordSubissue(ctx context.Context, action string, sub factory.Ticket) error {
@@ -929,7 +944,7 @@ func callSkipSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (Too
 		return refused(fmt.Sprintf("Could not comment on %s: %s", name, commandoutput.FirstLine(err.Error(), err))), nil
 	}
 	// Closing the sub-issue moves its ticket, which is the engine's to do, not the run's.
-	err = s.engine.Tickets.SetState(ctx, sub.Key, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
+	err = setSubTaskDone(ctx, s.engine.Tickets, sub.Key, ticket.NotPlanned)
 	leftOpen := errors.Is(err, ticket.ErrUnsupported) || errors.Is(err, ticket.ErrNoFittingMove)
 	if err != nil && !leftOpen {
 		return refused(fmt.Sprintf("Commented on %s but could not close it: %s", name,

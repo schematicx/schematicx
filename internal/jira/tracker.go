@@ -257,8 +257,8 @@ func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {
 // wrapping ticket.ErrNoSubTasks.
 // A blocker Jira refuses answers the sub-task with a *ticket.BlockerError naming the first one. A sub-task whose
 // creation's answer was lost is found among the parent's sub-tasks by in.Attempt; when Jira does not show it, no
-// ticket is answered, with an error wrapping ticket.ErrMayExist. One found done is answered with an error wrapping
-// ticket.ErrTicketClosed, not marked blocked.
+// ticket is answered, with an error wrapping ticket.ErrMayExist. With in.MayExist it only looks, and never creates.
+// One found done is answered with an error wrapping ticket.ErrTicketClosed, not marked blocked.
 func (tr Tracker) CreateSubTask(ctx context.Context, parentKey string, in ticket.NewSubTask) (factory.Ticket, error) {
 	if err := checkKey(parentKey); err != nil {
 		return factory.Ticket{}, err
@@ -312,7 +312,7 @@ var attemptPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 
 // createIssue creates the issue in describes, with in's text, and answers it and whether it was found rather than
 // created. With an attempt, an issue whose creation's answer was lost, now or in an earlier call, is found among the
-// sub-tasks of parentKey by the marker its text ends with.
+// sub-tasks of parentKey by the marker its text ends with; one of an earlier call is not created again.
 func (tr Tracker) createIssue(ctx context.Context, parentKey string, issue NewIssue, in ticket.NewSubTask,
 ) (Issue, bool, error) {
 	if in.Attempt == "" {
@@ -327,11 +327,13 @@ func (tr Tracker) createIssue(ctx context.Context, parentKey string, issue NewIs
 	if in.MayExist {
 		found, ok, err := tr.findCreated(ctx, parentKey, marker)
 		if err != nil {
-			return Issue{}, false, fmt.Errorf("%w: %w", ticket.ErrMayExist, err)
+			return Issue{}, false, fmt.Errorf("look for the sub-task an earlier call may have created: %w", err)
 		}
 		if ok {
 			return found, true, nil
 		}
+		// Jira may still be carrying out the earlier create, so another one could make a second sub-task.
+		return Issue{}, false, fmt.Errorf("%s shows no sub-task of the earlier call: %w", parentKey, ticket.ErrMayExist)
 	}
 	issue.Description = ADF(strings.TrimRight(in.Text, " \t\r\n") + "\n\n" + marker)
 	created, err := tr.api.CreateJiraIssue(ctx, issue)

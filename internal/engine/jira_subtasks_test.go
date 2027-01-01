@@ -192,6 +192,101 @@ func TestCreateSubissue_FindsAJiraSubTaskWhoseAnswerWasLostWhenTheTaskIsFiledAga
 	}
 }
 
+func TestCreateSubissue_CreatesNoSecondJiraSubTaskWhileTheLostOneIsStillNotShown(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12, and a Jira that creates the first sub-task but loses the answer, and whose
+	// reads of ABC-12 do not name it until the whole second filing is over
+	api := &jiratest.API{}
+	api.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	f = subTaskToolsFixture(t, f, &subTasksHiding{API: api, hide: 4}, newSubIssuesGitHub())
+
+	// When the agent files the task three times with the same title
+	call := toolCall{"create_subissue", subissueArgs("Add the label")}
+	answers := answerTexts(toolsRun(t, f, call, call, call))
+
+	// Then the second is answered as maybe created too, the third finds it, and Jira holds one sub-task
+	if !strings.HasPrefix(answers[1], "refused: create_subissue could not confirm whether the tracker created") {
+		t.Errorf("second answer = %q, want that it may exist", answers[1])
+	}
+	if answers[2] != "Created sub-issue ABC-13: Add the label" {
+		t.Errorf("third answer = %q, want Created sub-issue ABC-13: Add the label", answers[2])
+	}
+	if diff := cmp.Diff([]string{"ABC-13 Sub-task ABC Add the label"}, jiraSubTasks(api, "ABC-12")); diff != "" {
+		t.Errorf("sub-tasks (-want +got):\n%s", diff)
+	}
+}
+
+// siblingAfterCreate is a hidingAfterCreate where a person renames each created sub-task at once and adds ABC-15, titled
+// Issue ABC-15, to ABC-12.
+type siblingAfterCreate struct{ hidingAfterCreate }
+
+func (s *siblingAfterCreate) CreateJiraIssue(ctx context.Context, in jira.NewIssue) (jira.Issue, error) {
+	in.Summary = "Renamed"
+	created, err := s.hidingAfterCreate.CreateJiraIssue(ctx, in)
+	s.Put("ABC-15", "alice")
+	s.MakeSubTaskOf("ABC-15", "ABC-12")
+	return created, err
+}
+
+func TestCreateSubissue_FinishesTheLostJiraSubTaskAndNotASiblingWithItsTitle(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 with its sub-task ABC-13, and a Jira that creates ABC-14 but loses the
+	// answer, after which a person renames ABC-14 and adds ABC-15 with its title
+	api := &jiratest.API{}
+	api.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	f = subTaskToolsFixture(t, f, &siblingAfterCreate{hidingAfterCreate{API: api}}, newSubIssuesGitHub())
+
+	// When the agent files the task, blocked by 13, twice
+	call := toolCall{"create_subissue", subissueArgs("Issue ABC-15", 13)}
+	toolsRun(t, f, call, call)
+
+	// Then ABC-14 is blocked by ABC-13 and ABC-15 by nothing
+	blockedBy := map[string][]string{}
+	for _, key := range []string{"ABC-14", "ABC-15"} {
+		blockers, err := jira.NewTracker(api, jiraSite).Blockers(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range blockers {
+			blockedBy[key] = append(blockedBy[key], b.Key)
+		}
+	}
+	if diff := cmp.Diff(map[string][]string{"ABC-14": {"ABC-13"}}, blockedBy); diff != "" {
+		t.Errorf("blockers (-want +got):\n%s", diff)
+	}
+	// And ABC-14 is the one recorded as planned
+	entries := subissueEntries(t, f)
+	if len(entries) != 1 || entries[0].Action != factory.SubissuePlanned || entries[0].Key != "ABC-14" {
+		t.Errorf("subissue entries = %+v, want ABC-14 planned once", entries)
+	}
+}
+
+func TestCreateSubissue_AnswersAJiraSubTaskAPersonAddedInPlaceOfALostOne(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12, and a Jira that loses a create without carrying it out, after which a person
+	// adds ABC-15 with the task's title
+	api := &jiratest.API{}
+	api.AnswerNextCreates(jiratest.Answer{Err: errors.New("connection reset")})
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	f = subTaskToolsFixture(t, f, &siblingAfterCreate{hidingAfterCreate{API: api}}, newSubIssuesGitHub())
+
+	// When the agent files the task twice
+	call := toolCall{"create_subissue", subissueArgs("Issue ABC-15")}
+	answers := answerTexts(toolsRun(t, f, call, call))
+
+	// Then the second answers ABC-15 as it is
+	if want := "ABC-15 Issue ABC-15 already exists as a sub-issue; it is not filed again."; answers[1] != want {
+		t.Errorf("second answer = %q, want %q", answers[1], want)
+	}
+}
+
 // subTasksHiding is a Jira whose first hide reads of an issue that has sub-tasks name none.
 type subTasksHiding struct {
 	*jiratest.API
@@ -364,10 +459,10 @@ func TestSubissueTools_RefuseAWorkItemWhoseTicketKeyNamesNoNumber(t *testing.T) 
 	}
 }
 
-// jiraStatus is the name of the status of issue key in api.
-func jiraStatus(api *jiratest.API, key string) string {
+// abc13Status is the name of the status of issue ABC-13 in api.
+func abc13Status(api *jiratest.API) string {
 	for _, issue := range api.Issues() {
-		if issue.Key == key {
+		if issue.Key == "ABC-13" {
 			return issue.Fields.Status.Name
 		}
 	}
@@ -410,7 +505,7 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 		!strings.HasSuffix(text, "is done.") {
 		t.Errorf("answer = %+v, want that ABC-13 is done and nothing more", answer)
 	}
-	if status := jiraStatus(api, "ABC-13"); status != "Done" {
+	if status := abc13Status(api); status != "Done" {
 		t.Errorf("status of ABC-13 = %q, want Done", status)
 	}
 	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
@@ -419,6 +514,85 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 	}}
 	if diff := cmp.Diff(want, subissueEntries(t, f)); diff != "" {
 		t.Errorf("subissue entries (-want +got):\n%s", diff)
+	}
+}
+
+func TestMergeSubissue_MovesAJiraSubTaskToDoneThroughInProgress(t *testing.T) {
+	t.Parallel()
+
+	// Given a build station on Jira's ABC-12 with its sub-task ABC-13 to do, whose workflow offers Done only from In
+	// Progress, and a build agent that spawns implement, waits and merges its branch for 13
+	api := &jiratest.API{}
+	f := jiraTicketFixture(t, api, &bytes.Buffer{},
+		factory.Station{
+			Name: "build", Next: to(factory.End), Spawns: []string{"implement"},
+			Tools: []factory.Tool{{Name: "Edit"}, {Name: "Bash"}, {Name: "merge_subissue"}},
+		},
+		factory.Station{Name: "implement", Next: to(factory.End), Tools: writingTools})
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	tracker := jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+	f.engine.Tickets, f.engine.Labels = tracker, tracker
+	gitIn(t, f.personClone, "config", "user.name", "test")
+	gitIn(t, f.personClone, "config", "user.email", "test@example.com")
+	mergeClaude(t, f.engine, t.TempDir(), "echo Save > label.txt", mergeArgs(13, implementBranch))
+
+	// When the engine runs once
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then ABC-13 is in Done
+	if status := abc13Status(api); status != "Done" {
+		t.Errorf("status of ABC-13 = %q, want Done", status)
+	}
+}
+
+func TestSkipSubissue_ClosesAJiraSubTaskThroughInProgress(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 that may skip, whose workflow offers Done only from In Progress
+	api := &jiratest.API{}
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	f = subTaskToolsFixture(t, f, &jiratest.Stepwise{API: api}, newSubIssuesGitHub())
+	tools := &f.engine.Definition.Current().Factories[0].Stations[0].Tools
+	*tools = append(*tools, factory.Tool{Name: "skip_subissue"})
+
+	// When the agent creates sub-task ABC-13 and skips it
+	answers := answerTexts(toolsRun(t, f,
+		toolCall{"create_subissue", subissueArgs("Add the label")},
+		toolCall{"skip_subissue", skipArgs(13, "covered by ABC-14")},
+	))
+
+	// Then it is answered as closed, and ABC-13 is in Done
+	if want := "Skipped sub-issue ABC-13 Add the label: it is closed as not planned."; answers[1] != want {
+		t.Errorf("skip_subissue = %q, want %q", answers[1], want)
+	}
+	if status := abc13Status(api); status != "Done" {
+		t.Errorf("status of ABC-13 = %q, want Done", status)
+	}
+}
+
+func TestRunOnce_ClosesAnOpenJiraSubTaskOfAMergedWorkItemThroughInProgress(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 from ABC-12 whose PR #5 is merged, with its sub-task ABC-13 to do, and a workflow that offers Done only
+	// from In Progress
+	api := &jiratest.API{}
+	f := mirroredPRFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true)}, station("a", to(factory.End)))
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	f.engine.Tickets = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
+	scriptedClaude(t, f.engine, "finish_ok")
+
+	// When G-1 ends
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+
+	// Then ABC-13 is in Done
+	if status := abc13Status(api); status != "Done" {
+		t.Errorf("status of ABC-13 = %q, want Done", status)
 	}
 }
 
@@ -450,7 +624,7 @@ func TestSkipSubissue_CommentsOnTheJiraSubTaskAndMovesItToWontDo(t *testing.T) {
 	if len(comments) != 1 || !strings.HasPrefix(jira.Markdown(comments[0].Body), "Skipped: covered by ABC-14") {
 		t.Errorf("comments on ABC-13 = %+v, want one starting Skipped: covered by ABC-14", comments)
 	}
-	if status := jiraStatus(api, "ABC-13"); status != "Won't Do" {
+	if status := abc13Status(api); status != "Won't Do" {
 		t.Errorf("status of ABC-13 = %q, want Won't Do", status)
 	}
 }
@@ -472,12 +646,12 @@ func TestSkipSubissue_LeavesOpenAndRecordsAJiraSubTaskWhoseWorkflowOffersNoDoneM
 		toolCall{"list_subissues", "{}"},
 	))
 
-	// Then ABC-13 got the comment, stays in To Do, and is listed as skipped
+	// Then ABC-13 got the comment, gets no further than In Progress, and is listed as skipped
 	if len(api.CommentsOn("ABC-13")) != 1 {
 		t.Errorf("comments on ABC-13 = %+v, want one", api.CommentsOn("ABC-13"))
 	}
-	if status := jiraStatus(api, "ABC-13"); status != "To Do" {
-		t.Errorf("status of ABC-13 = %q, want To Do", status)
+	if status := abc13Status(api); status != "In Progress" {
+		t.Errorf("status of ABC-13 = %q, want In Progress", status)
 	}
 	if !strings.HasPrefix(answers[1], "Skipped sub-issue ABC-13 ") || !strings.Contains(answers[1], "stays open in the tracker") {
 		t.Errorf("skip_subissue = %q, want it accepted saying ABC-13 stays open", answers[1])

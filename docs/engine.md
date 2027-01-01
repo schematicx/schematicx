@@ -174,14 +174,15 @@ key (`ABC-13`). A work item whose ticket key has neither form gets a refusal fro
 tracker's keys don't name sub-tasks by number.
 
 A merged sub-task gets the factory's done label; on a tracker without labels, such as Jira, it is set done as completed
-instead, and a workflow that offers no move to done leaves it as it is without a word to the agent. `skip_subissue`
+instead. A Jira workflow may offer done only from In Progress, so a Jira sub-task that gets no move to done is set in
+progress and then done; when there is still no such move, it stays there without a word to the agent. `skip_subissue`
 comments the reason, then sets the sub-task done as not planned; Jira takes a done-category status named Won't Do,
-else Cancelled or Canceled, else any done one. When the tracker cannot set states (`ErrUnsupported`) or the workflow
+else Cancelled or Canceled, else any done one, by way of In Progress when it must. When the tracker cannot set states (`ErrUnsupported`) or the workflow
 offers no move to done (`ErrNoFittingMove`), the skip is still recorded, with `left_open` in its `subissue` entry, and
 answered as skipped but still open in the tracker: `list_subissues` shows it `[skipped]` and `finish` no longer waits
 for it, in this run and the work item's later ones. Any other failure to close refuses the skip and records nothing,
 so it can be tried again. When the merged work item ends, a sub-task a run recorded skipped that is still open is set
-done as not planned, the other open ones as completed.
+done as not planned, the other open ones as completed, both by way of In Progress too.
 
 Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
 skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
@@ -276,8 +277,10 @@ deleted during that look, it is looked for again at a later try instead of being
 A Jira ticket's parts are Jira sub-tasks: `create_subissue` creates an issue of the project's sub-task type with the
 ticket as its parent, so in the ticket's project, without labels, and a Blocks link from each `blocked_by` sub-task. Its
 text ends with a marker of the attempt, by which a sub-task whose answer was lost is found among the ticket's
-sub-tasks created by the gateway's account, so that filing the task again does not create a second one, but adds the
-links still missing. The sub-tasks are read from the ticket itself and not through Jira's search, which can miss a new
+sub-tasks created by the gateway's account, also when another one has its title by now, so that filing the task again
+adds the links still missing. While Jira does not show it, filing again creates none, since it may still appear: it is
+answered as maybe created until Jira shows it, or until a person adds a sub-task with the title, which is then answered
+as it is. The sub-tasks are read from the ticket itself and not through Jira's search, which can miss a new
 issue for a while and also finds the stories of an epic: those are no parts, and are neither built nor closed. Jira puts a
 sub-task in its parent's project, whose keys number its issues uniquely, so the tools take a sub-task's number as they
 do on GitHub and name it by its whole key (`ABC-13`); a sub-task in another project, such as a moved one, is refused
