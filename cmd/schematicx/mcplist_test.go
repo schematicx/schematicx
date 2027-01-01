@@ -15,6 +15,7 @@ import (
 
 	"github.com/schematicx/schematicx/internal/config"
 	"github.com/schematicx/schematicx/internal/mcpauth/mcpauthtest"
+	"github.com/schematicx/schematicx/internal/porttest"
 )
 
 // mcpDefinition writes a definition with factory ops whose station build lists tools, and gives its folder.
@@ -39,9 +40,7 @@ func mcpDefinition(t *testing.T, tools string) string {
 
 func silentURL(t *testing.T) string {
 	t.Helper()
-	ts := httptest.NewServer(http.NotFoundHandler())
-	url := ts.URL + "/mcp"
-	ts.Close()
+	url := "http://" + porttest.Reserve(t).Addr() + "/mcp"
 	return url
 }
 
