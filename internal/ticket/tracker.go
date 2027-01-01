@@ -4,6 +4,8 @@ package ticket
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/schematicx/schematicx/internal/factory"
 )
@@ -18,6 +20,35 @@ var ErrNoSubTasks = errors.New("the ticket cannot get sub-tasks")
 // ErrNoFittingMove is wrapped by the error of SetState when the tracker's workflow offers the ticket no move to the
 // state that it can make by itself, such as one that asks for a field.
 var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
+
+// NoFittingMoveError is an error wrapping ErrNoFittingMove for a ticket whose workflow offers no move, that asks for no
+// field, to the status wanted from where the ticket is.
+type NoFittingMoveError struct {
+	Ticket string
+	// Wanted is the status the ticket was to go to, and Offered the statuses its workflow offered moves to.
+	Wanted  string
+	Offered []string
+	// Refusals are the tracker's refusals of the moves that were tried, nil for none.
+	Refusals error
+}
+
+func (e *NoFittingMoveError) Error() string {
+	offered := "none"
+	if len(e.Offered) > 0 {
+		offered = strings.Join(e.Offered, ", ")
+	}
+	msg := fmt.Sprintf("move %s to %s: its workflow offers no move there that asks for no field (offered: %s)", e.Ticket,
+		e.Wanted, offered)
+	if e.Refusals != nil {
+		msg += ": " + e.Refusals.Error()
+	}
+	return msg
+}
+
+// Is reports whether target is ErrNoFittingMove.
+func (e *NoFittingMoveError) Is(target error) bool { return target == ErrNoFittingMove }
+
+func (e *NoFittingMoveError) Unwrap() error { return e.Refusals }
 
 // ErrMovedOn is wrapped by the error of StartedBy for a ticket that no longer is as Started listed it, such as one done
 // or moved to another key since; a later listing shows it as it is.

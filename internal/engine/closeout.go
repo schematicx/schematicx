@@ -62,16 +62,8 @@ func (r *Engine) closeOutOnEnd(ctx context.Context, w factory.WorkItem, runID in
 	}
 }
 
-// setTicketDone sets w's ticket done as completed. A Jira ticket goes in progress first, since a workflow may offer done
-// only from there; when that move cannot be kept, done is not kept either and is left to MirrorPullRequestsOnTickets.
+// setTicketDone sets w's ticket done as completed, which moves a Jira ticket to the status its project names for end.
 func (r *Engine) setTicketDone(ctx context.Context, w factory.WorkItem) {
-	if w.Ticket.JiraKey() != "" {
-		if _, err := r.Store.AddTicketStateWrite(ctx, w.Letter, w.Number, factory.InProgress, r.now()); err != nil {
-			r.Logger.Error("keep the in progress write of a merged work item's ticket; trying again later",
-				"work_item", w.Ref(), "ticket", w.Ticket.Key, "err", err)
-			return
-		}
-	}
 	done := ticket.StateChange{State: factory.Done, Reason: ticket.Completed}
 	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, done, r.now())
 }

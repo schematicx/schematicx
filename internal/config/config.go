@@ -93,6 +93,9 @@ type Jira struct {
 type JiraProject struct {
 	Key  string `yaml:"key"`
 	Repo string `yaml:"repo"`
+	// Statuses is, per station key, the name of the status, as Jira shows it, a ticket goes to when its work item
+	// arrives at that station; end counts only once the work was merged. A station not in it moves no ticket.
+	Statuses map[string]string `yaml:"statuses,omitempty"`
 }
 
 // PersonName is the name requires gives the person, so no identity or outside reviewer may take it.
@@ -365,8 +368,16 @@ func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
 	if f.Projects.Kind != 0 && f.Projects.Kind != yaml.SequenceNode {
 		return nil, errors.New("jira's projects is not a list")
 	}
-	if err := f.Projects.Decode(&j.Projects); err != nil && f.Projects.Kind != 0 {
+	var projects []fileJiraProject
+	if err := f.Projects.Decode(&projects); err != nil && f.Projects.Kind != 0 {
 		return nil, fmt.Errorf("jira's projects: %w", err)
+	}
+	for _, p := range projects {
+		statuses, err := jiraStatuses(p)
+		if err != nil {
+			return nil, err
+		}
+		j.Projects = append(j.Projects, JiraProject{Key: p.Key, Repo: p.Repo, Statuses: statuses})
 	}
 	if len(j.Projects) == 0 {
 		return nil, errors.New("jira names no project; list each project's key and the repo its work is done in")
@@ -389,6 +400,33 @@ func jiraSettings(f *fileJira, repos []Repo) (*Jira, error) {
 		return nil, err
 	}
 	return j, nil
+}
+
+// fileJiraProject is JiraProject as decoded from the file, keeping statuses raw so a wrong one names its project.
+type fileJiraProject struct {
+	Key      string    `yaml:"key"`
+	Repo     string    `yaml:"repo"`
+	Statuses yaml.Node `yaml:"statuses"`
+}
+
+// jiraStatuses is p's statuses, refusing any that is not a mapping of station keys to status names.
+func jiraStatuses(p fileJiraProject) (map[string]string, error) {
+	if p.Statuses.Kind == 0 {
+		return nil, nil
+	}
+	var statuses map[string]string
+	if p.Statuses.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("jira's project %s: statuses is not a mapping of station keys to status names", p.Key)
+	}
+	if err := p.Statuses.Decode(&statuses); err != nil {
+		return nil, fmt.Errorf("jira's project %s: statuses: %w", p.Key, err)
+	}
+	for _, station := range slices.Sorted(maps.Keys(statuses)) {
+		if station == "" || strings.TrimSpace(statuses[station]) == "" {
+			return nil, fmt.Errorf("jira's project %s: statuses names no status for station %q", p.Key, station)
+		}
+	}
+	return statuses, nil
 }
 
 // checkJiraAccessIsItsOwn refuses an MCP server naming the variable of the Jira access, which only the gateway reads.

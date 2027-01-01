@@ -204,8 +204,18 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 		return tracker
 	}
 	return ticket.Dispatch{Default: tracker, Routes: []ticket.Route{{
-		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site),
+		Owns: jira.IsKey, Tracker: jiraTracker(cfg, client),
 	}}}
+}
+
+// jiraTracker is the tracker of cfg's jira block reached through client, moving each project's tickets to the
+// statuses the project names.
+func jiraTracker(cfg config.Config, client *gateway.Client) jira.Tracker {
+	statuses := make(map[string]map[string]string, len(cfg.Jira.Projects))
+	for _, p := range cfg.Jira.Projects {
+		statuses[p.Key] = p.Statuses
+	}
+	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site).WithStatuses(statuses)
 }
 
 // jiraComments comments on the tickets of cfg's jira block through client; nil without a jira block.
@@ -213,7 +223,7 @@ func jiraComments(cfg config.Config, client *gateway.Client) workitem.TicketComm
 	if cfg.Jira == nil {
 		return nil
 	}
-	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site)
+	return jiraTracker(cfg, client)
 }
 
 // newJiraPoller polls the projects of cfg's jira block for tickets labelled for the definition's factories, reading
@@ -232,7 +242,7 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 		repoOf[p.Key] = servedRepoName(cfg, p.Repo)
 	}
 	return &workitem.Poller{
-		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
+		Tracker: jiraTracker(cfg, client), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
 		Store: s, Definition: def, Repos: projects,
 		RepoOf: repoOf, WritesOf: jira.TrackerName, Comments: jiraComments(cfg, client), Interval: opts.pollInterval,
 		Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,

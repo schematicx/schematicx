@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/jira"
@@ -47,7 +48,7 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) trackertest.Harness {
 		tracker, fake, _ := newTracker(t)
 		return trackertest.Harness{
-			Tracker:     tracker,
+			Tracker:     tracker.WithStatuses(map[string]map[string]string{"ABC": {"build": "in_progress", "end": "done"}}),
 			Repo:        "ABC",
 			Key:         func(n int) string { return "ABC-" + strconv.Itoa(n) },
 			Unsupported: []trackertest.Operation{trackertest.AddLabel, trackertest.List},
@@ -431,75 +432,141 @@ func TestTracker_StartedByAnswersErrMovedOnForATicketThatMovedOrIsDone(t *testin
 	}
 }
 
-func TestTracker_SetStateMovesAToDoTicketInProgressThenDone(t *testing.T) {
-	// Given ABC-1 in a to-do status, in a workflow offering a move to an in-progress and to a done status
-	tracker, fake, _ := newTracker(t)
-	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+// The statuses of a workflow whose statuses are named as a person names them, and its moves from each to each other.
+var (
+	namedToDo       = jira.Status{Name: "To Do", StatusCategory: jira.StatusCategory{Key: "new"}}
+	namedInProgress = jira.Status{Name: "In Progress", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}
+	namedInReview   = jira.Status{Name: "In Review", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}
+	namedReadyForQA = jira.Status{Name: "Ready for QA", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}
+	namedDone       = jira.Status{Name: "Done", StatusCategory: jira.StatusCategory{Key: "done"}}
+)
 
-	// When setting it in progress, then done, reading it after each
-	var states []factory.State
+func namedWorkflow() map[string][]fakeTransition {
+	ids := map[string]string{
+		namedToDo.Name: "11", namedInProgress.Name: "21", namedInReview.Name: "31", namedReadyForQA.Name: "41",
+		namedDone.Name: "51",
+	}
+	all := []jira.Status{namedToDo, namedInProgress, namedInReview, namedReadyForQA, namedDone}
+	workflow := map[string][]fakeTransition{}
+	for _, from := range all {
+		for _, to := range all {
+			if to != from {
+				workflow[from.Name] = append(workflow[from.Name], fakeTransition{id: ids[to.Name], to: to})
+			}
+		}
+	}
+	return workflow
+}
+
+// qaStatuses is project ABC's statuses: In Progress at build, In Review at review and Ready for QA at end.
+var qaStatuses = map[string]map[string]string{
+	"ABC": {"build": "In Progress", "review": "In Review", "end": "Ready for QA"},
+}
+
+// namedTracker is a tracker with statuses over a fake holding ABC-1 in status in the named workflow.
+func namedTracker(t *testing.T, status jira.Status, statuses map[string]map[string]string) (jira.Tracker, *fakeJira) {
+	t.Helper()
+	tracker, fake, _ := newTracker(t)
+	issue := wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo})
+	issue.Fields.Status = status
+	fake.put(issue, nil)
+	fake.setWorkflow(namedWorkflow())
+	return tracker.WithStatuses(statuses), fake
+}
+
+func TestTracker_SetStateMovesTheTicketToTheStatusItsProjectNamesForTheStation(t *testing.T) {
+	tests := []struct {
+		name   string
+		change ticket.StateChange
+		want   string
+	}{
+		{"arriving at build", ticket.StateChange{State: factory.InProgress, From: "plan", To: "build"}, "In Progress"},
+		{"arriving at review", ticket.StateChange{State: factory.InProgress, From: "build", To: "review"}, "In Review"},
+		{"done as merged", ticket.StateChange{State: factory.Done, Reason: ticket.Completed}, "Ready for QA"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in To Do, in project ABC naming In Progress, In Review and Ready for QA for its stations
+			tracker, _ := namedTracker(t, namedToDo, qaStatuses)
+
+			// When setting it to tt.change
+			err := tracker.SetState(t.Context(), "ABC-1", tt.change)
+			// Then it is in tt.want
+			if err != nil {
+				t.Fatalf("SetState = %v, want nil", err)
+			}
+			got, err := tracker.Read(t.Context(), "ABC-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(namedStatusState(tt.want), got.State); diff != "" {
+				t.Errorf("state (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// namedStatusState is the state of the named workflow's status called name.
+func namedStatusState(name string) factory.State {
+	if name == namedDone.Name {
+		return factory.Done
+	}
+	if name == namedToDo.Name {
+		return factory.ToDo
+	}
+	return factory.InProgress
+}
+
+func TestTracker_SetStateMovesTheTicketBackToTheStatusOfAStationItReturnsTo(t *testing.T) {
+	// Given ABC-1 in To Do, in project ABC naming In Progress for build and In Review for review
+	tracker, fake := namedTracker(t, namedToDo, qaStatuses)
+
+	// When its work item arrives at build, review, build again, review again, then ends merged
 	for _, change := range []ticket.StateChange{
-		{State: factory.InProgress, Factory: "g", To: "build", Trigger: "factory:g"},
+		{State: factory.InProgress, To: "build"},
+		{State: factory.InProgress, From: "build", To: "review"},
+		{State: factory.InProgress, From: "review", To: "build"},
+		{State: factory.InProgress, From: "build", To: "review"},
 		{State: factory.Done, Reason: ticket.Completed},
 	} {
 		if err := tracker.SetState(t.Context(), "ABC-1", change); err != nil {
-			t.Fatalf("SetState %s: %v", change.State, err)
+			t.Fatalf("SetState %+v: %v", change, err)
 		}
-		got, err := tracker.Read(t.Context(), "ABC-1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		states = append(states, got.State)
 	}
 
-	// Then it read in progress, then done, and Jira got the move to in progress, then the one to done
-	if diff := cmp.Diff([]factory.State{factory.InProgress, factory.Done}, states); diff != "" {
-		t.Errorf("states read (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff([]string{"ABC-1 11", "ABC-1 31"}, fake.moved()); diff != "" {
+	// Then Jira got the moves to In Progress, In Review, In Progress, In Review and Ready for QA
+	if diff := cmp.Diff([]string{"ABC-1 21", "ABC-1 31", "ABC-1 21", "ABC-1 31", "ABC-1 41"}, fake.moved()); diff != "" {
 		t.Errorf("moves (-want +got):\n%s", diff)
 	}
 }
 
-func TestTracker_SetStateLeavesATicketThatIsFurtherAlong(t *testing.T) {
-	// Given ABC-1 in a done status
-	tracker, fake, _ := newTracker(t)
-	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.Done}), nil)
-
-	// When setting it in progress
-	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
-	// Then it answers nil and Jira got no move
-	if err != nil {
-		t.Errorf("SetState = %v, want nil", err)
-	}
-	if moves := fake.moved(); len(moves) != 0 {
-		t.Errorf("moves = %v, want none", moves)
-	}
-}
-
-func TestTracker_SetStateAnswersErrNoFittingMoveWithoutMovingWhenNoTransitionFits(t *testing.T) {
+func TestTracker_SetStateMovesNothingForAStatusNoneIsNamedFor(t *testing.T) {
 	tests := []struct {
 		name     string
-		workflow []fakeTransition
+		statuses map[string]map[string]string
+		change   ticket.StateChange
 	}{
-		{"no transition leads to a done status", []fakeTransition{{id: "11", to: inProgressStatus}}},
-		{"the one to a done status asks for a field", []fakeTransition{
-			{id: "11", to: inProgressStatus}, {id: "31", to: doneStatus, required: true},
-		}},
+		{"a station the project names none for", qaStatuses, ticket.StateChange{State: factory.InProgress, To: "plan"}},
+		{"a project without statuses", nil, ticket.StateChange{State: factory.InProgress, To: "build"}},
+		{
+			"another project's statuses",
+			map[string]map[string]string{"XYZ": {"build": "In Progress"}},
+			ticket.StateChange{State: factory.InProgress, To: "build"},
+		},
+		{"done without statuses", nil, ticket.StateChange{State: factory.Done, Reason: ticket.Completed}},
+		{"arriving at end in progress", qaStatuses, ticket.StateChange{State: factory.InProgress, To: "end"}},
+		{"done as not planned", qaStatuses, ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
-			tracker, fake, _ := newTracker(t)
-			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
-			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+			// Given ABC-1 in To Do, with tt.statuses
+			tracker, fake := namedTracker(t, namedToDo, tt.statuses)
 
-			// When setting it done
-			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
-
-			// Then it answers an error wrapping ticket.ErrNoFittingMove, and Jira got no move
-			if !errors.Is(err, ticket.ErrNoFittingMove) {
-				t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
+			// When setting it to tt.change
+			err := tracker.SetState(t.Context(), "ABC-1", tt.change)
+			// Then it answers nil and Jira got no move
+			if err != nil {
+				t.Errorf("SetState = %v, want nil", err)
 			}
 			if moves := fake.moved(); len(moves) != 0 {
 				t.Errorf("moves = %v, want none", moves)
@@ -508,68 +575,72 @@ func TestTracker_SetStateAnswersErrNoFittingMoveWithoutMovingWhenNoTransitionFit
 	}
 }
 
-func TestTracker_SetStateChoosesTheStatusNamedDoneOverAnEarlierOneOfItsCategory(t *testing.T) {
-	// Given ABC-1 in a to-do status, whose workflow offers Won't Do before Done, both of category done
-	tracker, fake, _ := newTracker(t)
-	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
-	done := jira.StatusCategory{Key: "done"}
-	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
-		{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
-		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-	}})
-
-	// When setting it done
-	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
-	// Then Jira got the move to Done
-	if err != nil {
-		t.Errorf("SetState = %v, want nil", err)
-	}
-	if diff := cmp.Diff([]string{"ABC-1 31"}, fake.moved()); diff != "" {
-		t.Errorf("moves (-want +got):\n%s", diff)
-	}
-}
-
-func TestTracker_SetStateAsNotPlannedPrefersWontDoThenCancelledThenAnyDoneStatus(t *testing.T) {
-	done := jira.StatusCategory{Key: "done"}
+func TestTracker_SetStateLeavesATicketInJirasDoneCategoryOrAlreadyInTheStatus(t *testing.T) {
 	tests := []struct {
-		name     string
-		workflow []fakeTransition
-		want     string
+		name   string
+		status jira.Status
+		change ticket.StateChange
 	}{
-		{"Won't Do over Cancelled and Done", []fakeTransition{
-			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
-			{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
-		}, "ABC-1 41"},
-		{"Cancelled over Done", []fakeTransition{
-			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
-		}, "ABC-1 51"},
-		{"Canceled over Done", []fakeTransition{
-			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-			{id: "52", to: jira.Status{Name: "Canceled", StatusCategory: done}},
-		}, "ABC-1 52"},
-		{"the first done status when none is named so", []fakeTransition{
-			{id: "11", to: inProgressStatus},
-			{id: "61", to: jira.Status{Name: "Released", StatusCategory: done}},
-			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-		}, "ABC-1 61"},
+		{"moved to done by a person", namedDone, ticket.StateChange{State: factory.InProgress, To: "build"}},
+		{"moved to done by a person, set done", namedDone, ticket.StateChange{State: factory.Done, Reason: ticket.Completed}},
+		{
+			"already in the status",
+			jira.Status{Name: "in review", StatusCategory: namedInReview.StatusCategory},
+			ticket.StateChange{State: factory.InProgress, To: "review"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
-			tracker, fake, _ := newTracker(t)
-			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
-			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+			// Given ABC-1 in tt.status, in project ABC naming a status for each of its stations
+			tracker, fake := namedTracker(t, tt.status, qaStatuses)
 
-			// When setting it done as not planned
-			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
-			// Then Jira got the move tt.want
+			// When setting it to tt.change
+			err := tracker.SetState(t.Context(), "ABC-1", tt.change)
+			// Then it answers nil and Jira got no move
 			if err != nil {
 				t.Errorf("SetState = %v, want nil", err)
 			}
-			if diff := cmp.Diff([]string{tt.want}, fake.moved()); diff != "" {
-				t.Errorf("moves (-want +got):\n%s", diff)
+			if moves := fake.moved(); len(moves) != 0 {
+				t.Errorf("moves = %v, want none", moves)
+			}
+		})
+	}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveNamingTheStatusWantedAndTheOnesOffered(t *testing.T) {
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+	}{
+		{"no move to the status", []fakeTransition{{id: "21", to: namedInProgress}, {id: "51", to: namedDone}}},
+		{"the move to the status asks for a field", []fakeTransition{
+			{id: "21", to: namedInProgress}, {id: "31", to: namedInReview, required: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in To Do, whose workflow offers tt.workflow from it
+			tracker, fake := namedTracker(t, namedToDo, qaStatuses)
+			fake.setWorkflow(map[string][]fakeTransition{namedToDo.Name: tt.workflow})
+
+			// When its work item arrives at review, for which project ABC names In Review
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "review"})
+
+			// Then it answers a ticket.ErrNoFittingMove naming ABC-1, In Review and what was offered, and Jira got no move
+			var noMove *ticket.NoFittingMoveError
+			if !errors.Is(err, ticket.ErrNoFittingMove) || !errors.As(err, &noMove) {
+				t.Fatalf("SetState = %v, want a *ticket.NoFittingMoveError wrapping ticket.ErrNoFittingMove", err)
+			}
+			var offered []string
+			for _, move := range tt.workflow {
+				offered = append(offered, move.to.Name)
+			}
+			want := ticket.NoFittingMoveError{Ticket: "ABC-1", Wanted: "In Review", Offered: offered}
+			if diff := cmp.Diff(want, *noMove, cmpopts.IgnoreFields(ticket.NoFittingMoveError{}, "Refusals")); diff != "" {
+				t.Errorf("error (-want +got):\n%s", diff)
+			}
+			if moves := fake.moved(); len(moves) != 0 {
+				t.Errorf("moves = %v, want none", moves)
 			}
 		})
 	}
@@ -583,13 +654,16 @@ func (refusingMoves) Transition(_ context.Context, key, _ string) error {
 }
 
 func TestTracker_SetStateAnswersErrNoFittingMoveWhenJiraRefusesTheMoveWith400(t *testing.T) {
-	// Given ABC-1 in a to-do status, in a Jira that refuses each move with a 400
+	// Given ABC-1 in To Do, in a Jira that refuses each move with a 400
 	fake, site := newFakeJira(t)
-	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
-	tracker := jira.NewTracker(refusingMoves{jira.NewClient(site, fakeAuthorization)}, site)
+	issue := wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo})
+	issue.Fields.Status = namedToDo
+	fake.put(issue, nil)
+	fake.setWorkflow(namedWorkflow())
+	tracker := jira.NewTracker(refusingMoves{jira.NewClient(site, fakeAuthorization)}, site).WithStatuses(qaStatuses)
 
-	// When setting it in progress
-	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress})
+	// When its work item arrives at build
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
 
 	// Then it answers an error wrapping ticket.ErrNoFittingMove
 	if !errors.Is(err, ticket.ErrNoFittingMove) {
@@ -611,24 +685,25 @@ func (r *refusingFirst) Transition(ctx context.Context, key, id string) error {
 	return r.API.Transition(ctx, key, id)
 }
 
-func TestTracker_SetStateTakesAnotherFittingMoveWhenJiraRefusesTheUsualOneWith400(t *testing.T) {
-	// Given ABC-1 in a to-do status offering Done, which Jira refuses with a 400, and Released, both of category done
+func TestTracker_SetStateTakesAnotherMoveToTheStatusWhenJiraRefusesTheFirstWith400(t *testing.T) {
+	// Given ABC-1 in To Do offering two moves to In Progress, the first of which Jira refuses with a 400
 	fake, site := newFakeJira(t)
-	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
-	done := jira.StatusCategory{Key: "done"}
-	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
-		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
-		{id: "41", to: jira.Status{Name: "Released", StatusCategory: done}},
+	issue := wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo})
+	issue.Fields.Status = namedToDo
+	fake.put(issue, nil)
+	fake.setWorkflow(map[string][]fakeTransition{namedToDo.Name: {
+		{id: "21", to: namedInProgress}, {id: "22", to: namedInProgress},
 	}})
-	tracker := jira.NewTracker(&refusingFirst{API: jira.NewClient(site, fakeAuthorization)}, site)
+	tracker := jira.NewTracker(&refusingFirst{API: jira.NewClient(site, fakeAuthorization)}, site).
+		WithStatuses(qaStatuses)
 
-	// When setting it done
-	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
-	// Then it is moved to Released
+	// When its work item arrives at build
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
+	// Then it is moved by the second
 	if err != nil {
 		t.Errorf("SetState = %v, want nil", err)
 	}
-	if diff := cmp.Diff([]string{"ABC-1 41"}, fake.moved()); diff != "" {
+	if diff := cmp.Diff([]string{"ABC-1 22"}, fake.moved()); diff != "" {
 		t.Errorf("moves (-want +got):\n%s", diff)
 	}
 }

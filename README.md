@@ -87,8 +87,11 @@ optionally `token_env`, the variable holding the access (`JIRA_AUTHORIZATION` wh
 both added by a trusted account: `factory:<key>` and the `starts_on.label` of the station to start at, such as
 `factory:minimal` and `ready` for the `minimal` example. Work starts within about a minute or two. The gateway alone
 reads the access, the base64 of `<name>@<domain>:<api-token>`; a gateway of its own takes `site` and `token_env` in its
-`gateway.yaml`. The factory moves the ticket to In progress when work starts and to Done once its pull request is
-merged, and comments each pull request's link on it; `minimal` opens no pull request, so its tickets stay in progress.
+`gateway.yaml`. A project's optional `statuses` names, per station key, the Jira status a ticket moves to when its work
+arrives at that station, with `end` for once its pull request is merged, such as
+`statuses: { build: In Progress, review: In Review, end: Ready for QA }`; without `statuses` no ticket is moved. A
+station key no factory has is refused at start and by `schematicx check`. The factory also comments each pull
+request's link on the ticket; `minimal` opens no pull request, so its tickets never reach `end`'s status.
 See [docs/engine.md](docs/engine.md#jira) and [docs/gateway.md](docs/gateway.md#jira).
 
 ## Agents and accounts

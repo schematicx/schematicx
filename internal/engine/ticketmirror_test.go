@@ -2,10 +2,8 @@ package engine_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/schematicx/schematicx/internal/engine"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/github"
 	"github.com/schematicx/schematicx/internal/jira"
@@ -78,7 +75,7 @@ func mirroredPRFixture(t *testing.T, api *jiratest.API, gh *onePullGitHub, stati
 	t.Helper()
 	f := mirrorFixture{
 		fixture: jiraTicketFixture(t, api, &bytes.Buffer{}, stations...), t: t, clock: &testClock{at: time.Now()},
-		tracker: jira.NewTracker(api, jiraSite),
+		tracker: jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses),
 	}
 	f.engine.Now = f.clock.now
 	f.engine.TicketComments = true
@@ -121,12 +118,12 @@ func TestRunOnce_SetsAJiraTicketDoneAtEndWithoutAMergeStation(t *testing.T) {
 func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAPersonMergesThePRAfterTheEnd(t *testing.T) {
 	t.Parallel()
 
-	// Given G-1 from ABC-12 that ended with its PR #5 open, and a pass that left ABC-12 in progress
+	// Given G-1 from ABC-12 that ended with its PR #5 open, and a pass that left ABC-12 short of end's Done
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "open", false)}
 	f := endedJiraFixture(t, api, gh)
 	f.passAfter(0)
-	if got := api.Category("ABC-12"); got != "indeterminate" {
-		t.Fatalf("ABC-12 in category %q before the merge, want indeterminate", got)
+	if got := api.Category("ABC-12"); got == "done" {
+		t.Fatalf("ABC-12 is done before the merge, want it short of end's status")
 	}
 
 	// When a person merges PR #5 and two more passes run, five minutes apart
@@ -150,8 +147,8 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneAfterTheReadAtTheEndFailed(t
 	// Given G-1 from ABC-12 that ended with its PR #5 merged while GitHub answered the read of it with a 502
 	api := &jiratest.API{}
 	f := endedJiraFixture(t, api, &onePullGitHub{pull: ghPull(5, "closed", true), failures: 1})
-	if got := api.Category("ABC-12"); got != "indeterminate" {
-		t.Fatalf("ABC-12 in category %q after the failed read, want indeterminate", got)
+	if got := api.Category("ABC-12"); got == "done" {
+		t.Fatalf("ABC-12 is done after the failed read, want it short of end's status")
 	}
 
 	// When the next pass runs
@@ -170,8 +167,8 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneOnceAClosedPRIsReopenedAndMe
 	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", false)}
 	f := endedJiraFixture(t, api, gh)
 	f.passAfter(0)
-	if got := api.Category("ABC-12"); got != "indeterminate" {
-		t.Fatalf("ABC-12 in category %q while PR #5 is closed, want indeterminate", got)
+	if got := api.Category("ABC-12"); got == "done" {
+		t.Fatalf("ABC-12 is done while PR #5 is closed, want it short of end's status")
 	}
 
 	// When a person reopens and merges PR #5 and a pass runs an hour later
@@ -200,39 +197,53 @@ func TestMirrorPullRequestsOnTickets_SetsATicketDoneWhileItsWorkItemIsStillAtALa
 	}
 }
 
-func TestMirrorPullRequestsOnTickets_MovesATicketThroughInProgressToDoneInAStepwiseWorkflow(t *testing.T) {
+func TestMirrorPullRequestsOnTickets_MovesATicketAdmittedJustBeforeARestartToItsStationsStatusThenToDone(t *testing.T) {
 	t.Parallel()
 
-	for _, c := range []struct {
-		name string
-		// writes is how many ticket writes G-1 has before the pass.
-		writes int
-	}{
-		{"admitted just before a restart", 1},
-		{"admitted by a version that kept no writes", 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
+	// Given G-1 at verify with its PR #5 merged, ABC-12 still to do with its move to verify's In Progress pending, in a
+	// Jira offering done only from in progress
+	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
+	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
+	f.tracker = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite).WithStatuses(abcStatuses)
+	deleteTicketWrites(t, f.fixture)
+	if _, err := f.store.AddTicketStateWrite(t.Context(), "G", 1, factory.InProgress, "verify", f.clock.now()); err != nil {
+		t.Fatal(err)
+	}
 
-			// Given G-1 at verify with its PR #5 merged and ABC-12 still to do, in a Jira offering done only from in progress
-			api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
-			f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
-			f.tracker = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
-			if c.writes == 0 {
-				deleteTicketWrites(t, f.fixture)
-			}
-			if got := len(pendingJira(t, f.fixture)); got != c.writes {
-				t.Fatalf("%d pending writes before the pass, want %d", got, c.writes)
-			}
+	// When a pass runs
+	f.passAfter(0)
 
-			// When a pass runs
-			f.passAfter(0)
+	// Then ABC-12 went in progress and then done
+	if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
+		t.Errorf("transition POSTs (-want +got):\n%s", diff)
+	}
+}
 
-			// Then ABC-12 went in progress and then done
-			if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
-				t.Errorf("transition POSTs (-want +got):\n%s", diff)
-			}
-		})
+func TestMirrorPullRequestsOnTickets_MovesNoTicketWithoutStatusesAndStillLinksThePR(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 from ABC-12 with its PR #5 merged, in a Jira project that names no statuses
+	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
+	f := mirroredPRFixture(t, api, gh, station("a", to("b")), station("b", to(factory.End)))
+	f.tracker = jira.NewTracker(api, jiraSite)
+	scriptedClaude(t, f.engine, "finish_ok", "finish_ok")
+
+	// When G-1 goes through a and b to end and a pass runs
+	if err := f.engine.RunOnce(t.Context()); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	sendJiraWrites(t, f.fixture, f.tracker)
+	f.passAfter(0)
+
+	// Then Jira got no move, ABC-12 is still to do, and it has the comment linking to the PR
+	if got := api.Posted(); len(got) != 0 {
+		t.Errorf("transition POSTs = %v, want none", got)
+	}
+	if got := api.Category("ABC-12"); got != "new" {
+		t.Errorf("ABC-12 in category %q, want new", got)
+	}
+	if got := len(api.CommentsOn("ABC-12")); got != 1 {
+		t.Errorf("ABC-12 has %d comments, want the PR's link", got)
 	}
 }
 
@@ -293,9 +304,9 @@ func TestMirrorPullRequestsOnTickets_CommentsAPRStoredJustBeforeARestartOnce(t *
 
 	// When two passes run, each before a round that sends the pending writes
 	f.engine.MirrorPullRequestsOnTickets(t.Context())
-	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses))
 	f.engine.MirrorPullRequestsOnTickets(t.Context())
-	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite))
+	sendJiraWrites(t, f, jira.NewTracker(api, jiraSite).WithStatuses(abcStatuses))
 
 	// Then ABC-12 has one comment, linking to the PR
 	var got []string
@@ -305,40 +316,5 @@ func TestMirrorPullRequestsOnTickets_CommentsAPRStoredJustBeforeARestartOnce(t *
 	want := []string{"Pull request: [acme/widgets#12](https://github.com/acme/widgets/pull/12)"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("comments (-want +got):\n%s", diff)
-	}
-}
-
-// inProgressUnkept is a store that can keep no in progress write.
-type inProgressUnkept struct{ engine.Store }
-
-func (s inProgressUnkept) AddTicketStateWrite(ctx context.Context, letter string, number int, state factory.State,
-	at time.Time,
-) (factory.TicketWrite, error) {
-	if state == factory.InProgress {
-		return factory.TicketWrite{}, errors.New("disk full")
-	}
-	return s.Store.AddTicketStateWrite(ctx, letter, number, state, at)
-}
-
-func TestMirrorPullRequestsOnTickets_KeepsNoDoneWhileItsInProgressCannotBeKept(t *testing.T) {
-	t.Parallel()
-
-	// Given G-1 with its PR #5 merged and no writes, in a Jira offering done only from in progress, and a pass during
-	// which the store could keep no in progress write
-	api, gh := &jiratest.API{}, &onePullGitHub{pull: ghPull(5, "closed", true)}
-	f := mirroredPRFixture(t, api, gh, station("verify", to(factory.End)))
-	f.tracker = jira.NewTracker(&jiratest.Stepwise{API: api}, jiraSite)
-	deleteTicketWrites(t, f.fixture)
-	store := f.engine.Store
-	f.engine.Store = inProgressUnkept{store}
-	f.passAfter(0)
-	f.engine.Store = store
-
-	// When the next pass runs
-	f.passAfter(time.Minute)
-
-	// Then ABC-12 went in progress and then done
-	if diff := cmp.Diff([]string{"ABC-12 21", "ABC-12 31"}, api.Posted()); diff != "" {
-		t.Errorf("transition POSTs (-want +got):\n%s", diff)
 	}
 }

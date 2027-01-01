@@ -12,8 +12,10 @@ type TicketWrite struct {
 	Tracker string
 	Ticket  string
 	Kind    TicketWriteKind
-	// State is what a state write sets the ticket to.
-	State State
+	// State is what a state write sets the ticket to, and Station the station its work item arrived at, whose status an
+	// in progress write moves the ticket to.
+	State   State
+	Station string
 	// Text is what a comment says, as Markdown.
 	Text string
 	// Link is what a comment is about, such as its PR's URL; a work item has one comment per link, found by it on the

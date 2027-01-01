@@ -369,7 +369,8 @@ func (g jiraOnlyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestThreePrograms_AJiraTicketGoesInProgressGetsItsPRsLinkOnceAndEndsDone(t *testing.T) {
 	// Given the engine alone on a home whose minimal factory builds a ticket and opens its PR at build, then merges it
-	// at merge, polling Jira project ABC for acme/widgets and trusting acc-ann; a gateway holding the access to that
+	// at merge, polling Jira project ABC, which names In Progress for build and Done for end, for acme/widgets and
+	// trusting acc-ann; a gateway holding the access to that
 	// Jira, whose ABC-7 acc-ann labelled, and that may merge acme/widgets in front of a fake GitHub listing no issue
 	// that merges PR #5; a runner reaching only the gateway; and a claude that commits and calls open_pr twice at
 	// build and merge_pr at merge
@@ -384,7 +385,9 @@ func TestThreePrograms_AJiraTicketGoesInProgressGetsItsPRsLinkOnceAndEndsDone(t 
 	rewriteConfig(t, home, func(c *config.Config) {
 		stations = filepath.Join(c.Definition, "factories", "minimal", "stations")
 		c.Jira = &config.Jira{
-			Site: site, TokenEnv: jiraAccessEnv, Projects: []config.JiraProject{{Key: "ABC", Repo: "acme/widgets"}},
+			Site: site, TokenEnv: jiraAccessEnv, Projects: []config.JiraProject{{
+				Key: "ABC", Repo: "acme/widgets", Statuses: map[string]string{"build": "In Progress", "end": "Done"},
+			}},
 			TrustedAccountIDs: []string{"acc-ann"},
 		}
 	})

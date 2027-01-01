@@ -365,7 +365,8 @@ func TestServer_MovesAJiraIssueForTheEngineAndRefusesARunsKeyBeforeJiraIsCalled(
 	}
 
 	// When the engine's tracker sets ABC-1 in progress through the gateway
-	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site)
+	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site).
+		WithStatuses(map[string]map[string]string{"ABC": {"build": "In Progress"}})
 	err = tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
 	// Then Jira got the move by 21
 	if err != nil {
@@ -471,7 +472,8 @@ func TestServer_CommentsOnAJiraIssueForTheEngineAndRefusesARunsKeyBeforeJiraIsCa
 	}
 
 	// When the engine's tracker comments a link on ABC-1 through the gateway and looks for its own comment
-	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site)
+	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site).
+		WithStatuses(map[string]map[string]string{"ABC": {"build": "In Progress"}})
 	link := "https://github.com/acme/widgets/pull/5"
 	posted, err := tracker.PostComment(t.Context(), "ABC-1", "Pull request: [acme/widgets#5]("+link+")")
 	if err != nil {
