@@ -293,7 +293,8 @@ a sub-task. The gateway's account creates the sub-tasks, so a label it puts on o
 ([Jira](#jira)); one a trusted account adds does.
 
 Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
-private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
+private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`),
+which the summary prompt names too, telling the agent not to name it again;
 nothing the engine writes on GitHub holds the title or text of the ticket or of a sub-task, whose merge commit names its
 key. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it

@@ -21,6 +21,9 @@ const builtinPRSummaryPrompt = "Write the description of a pull request that imp
 	"people who review it. Summarise what the change does and why in a few short paragraphs or a bullet list, " +
 	"based on the diff. Answer with the description only, in Markdown, without a title and without a closing line."
 
+// implementsWorkItem is the fallback body when the title may not be shown.
+const implementsWorkItem = "This PR implements its work item."
+
 const maxPRDiffBytes = 64 << 10
 
 const maxPRDiffStatBytes = 4 << 10
@@ -48,13 +51,13 @@ func (r *Engine) prBodyWithSummary(ctx context.Context, in prSummaryInput) strin
 	closes, implements := "", "This PR implements "+in.title
 	switch titled := !holdsToolCallMarkup(in.title); {
 	case in.ticketKey != "":
-		implements = fmt.Sprintf("This PR implements %s.", in.ticketKey)
+		implements = implementsWorkItem
 	case in.issue != 0 && titled:
 		implements = fmt.Sprintf("This PR implements #%d: %s", in.issue, in.title)
 	case in.issue != 0:
 		implements = fmt.Sprintf("This PR implements #%d.", in.issue)
 	case !titled:
-		implements = "This PR implements its work item."
+		implements = implementsWorkItem
 	}
 	switch {
 	case in.ticketKey != "":
@@ -143,8 +146,24 @@ func (r *Engine) prSummaryPrompt(in prSummaryInput, diff, stat string) string {
 	for _, part := range parts {
 		fmt.Fprintf(&b, "\n\n<%s>\n%s\n</%s>", part.tag, tagEscaper.Replace(part.text), part.tag)
 	}
+	if ticket := prSummaryTicket(in); ticket != "" {
+		b.WriteString("\n\n" + ticket)
+	}
 	b.WriteString("\n\n" + prSummaryNoTools)
 	return b.String()
+}
+
+// prSummaryTicket tells the agent which ticket the PR is for, since an agent left to guess links to another one.
+func prSummaryTicket(in prSummaryInput) string {
+	switch {
+	case in.ticketKey != "":
+		return fmt.Sprintf("This pull request is for Jira ticket %s. The factory adds the line naming it below your "+
+			"description, so do not name the ticket again and write no GitHub issue number for it.", in.ticketKey)
+	case in.issue != 0:
+		return fmt.Sprintf("This pull request is for GitHub issue #%d. The factory adds the line that closes it "+
+			"below your description, so write no ticket line of your own.", in.issue)
+	}
+	return ""
 }
 
 func (r *Engine) logger() *slog.Logger {
