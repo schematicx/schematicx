@@ -742,11 +742,14 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 			fmt.Fprintln(stderr, refusal)
 			return 2
 		}
-	} else if _, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
+	} else if def, err := definition.NewHolder(cfg.Definition, servedRepos(cfg), identityNames(cfg),
 		outsideReviewerNames(cfg), mcpServerNames(cfg), logger); err != nil {
 		// The gateway of the program's own announces config.yaml's identities, so the definition is checked before
 		// anything listens.
 		printDefinitionError(stderr, cfg.Definition, err)
+		return 2
+	} else if problems := definition.CheckJiraStatuses(*def.Current(), jiraStatusStations(cfg)); len(problems) > 0 {
+		printDefinitionError(stderr, cfg.Definition, problems)
 		return 2
 	}
 	if !isLoopbackListen(cfg.Listen) {
@@ -872,6 +875,11 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	if err != nil {
 		_ = listener.Close()
 		printDefinitionError(stderr, cfg.Definition, err)
+		return 2
+	}
+	if problems := definition.CheckJiraStatuses(*def.Current(), jiraStatusStations(cfg)); len(problems) > 0 {
+		_ = listener.Close()
+		printDefinitionError(stderr, cfg.Definition, problems)
 		return 2
 	}
 	workItems := workItemsSettings(cfg, def)
