@@ -15,6 +15,15 @@ const (
 	claudeReady     = "#!/bin/sh\necho ok\n"
 	claudeLoggedOut = "#!/bin/sh\necho 'Invalid API key · Please run /login' >&2\nexit 1\n"
 	claudeHangs     = "#!/bin/sh\nexec sleep 30\n"
+	claudeTooOld    = `#!/bin/sh
+for arg; do
+	if [ "$arg" = --tools ]; then
+		echo "error: unknown option '--tools'" >&2
+		exit 1
+	fi
+done
+echo ok
+`
 )
 
 // TestMain puts a fake claude that is ready in front of PATH, so no test ever runs a real claude. Started with
@@ -100,6 +109,19 @@ func TestInit_TellsToSignInAndStillCreatesTheHomeWhenClaudeFails(t *testing.T) {
 	}
 	if storedTokenHash(t, home) == "" {
 		t.Error("no access token hash stored")
+	}
+}
+
+func TestInit_TellsToUpdateAClaudeThatDoesNotKnowTheToolsOption(t *testing.T) {
+	// Given a claude that answers but refuses --tools, which every station turn passes
+	fakeClaude(t, claudeTooOld)
+
+	// When running init
+	_, stdout := initForClaude(t)
+
+	// Then stdout tells to update Claude Code
+	if !strings.Contains(stdout, "claude is too old") || !strings.Contains(stdout, "claude update") {
+		t.Errorf("stdout %q does not tell to update Claude Code", stdout)
 	}
 }
 
