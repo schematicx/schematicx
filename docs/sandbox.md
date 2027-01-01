@@ -62,6 +62,11 @@ the sandbox. In step 3, the commands after `sbx exec` run inside the sandbox: si
 with `codex login --device-auth`: plain `codex login` sends the browser back to a port in the sandbox that isn't
 published. `init` asks for each value it needs and prints an access token once.
 
+Commits take git's identity in the sandbox. When git there has no `user.name` or `user.email`, the runner's commits
+and the agents' commits are made as `Schematicx <schematicx@example.com>`. To commit as someone else, run
+`git config --global user.name "<name>"` and `git config --global user.email "<name>@<domain>"` in the sandbox, or
+set them in the repository's clone. Settings that are there always win; Schematicx never changes them.
+
 `schematicx start` runs as long as that shell is open: it stops when you close the shell or press Ctrl-C. Run it again
 from a new `sbx exec -it schematicx bash -l`, with `GITHUB_TOKEN=github-key` set and from the repository's folder, to
 start the factory again. The sandbox keeps its disk, so the home `init` made, the clone and the sign-ins stay.
