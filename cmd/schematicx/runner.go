@@ -99,7 +99,7 @@ func runnerStart(opts runnerOptions, stderr io.Writer, logger *slog.Logger) int 
 // its jobs in the folder until ctx ends, or until its drain, which drain's closing starts, is over. It reads no config,
 // definition or database: the engine names the repos, which are cloned into the folder from the relay, the runner's
 // address for its agents, which passes their tools and git on to the gateway. It returns 1 when the key, the gateway or
-// the folder is missing or the engine refuses the announcement.
+// the folder is missing, the engine refuses the announcement, or it refuses the key during a drain.
 func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions, stderr io.Writer,
 	logger *slog.Logger,
 ) int {
@@ -154,8 +154,12 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
 		Relay: &runner.Relay{Engine: gatewayAddress.String(), Dial: opts.dial, Logger: logger}, Drain: drain,
+		KeyEnv: runnerKeyEnv,
 	}
-	if err := local.Run(ctx); err != nil {
+	if err := local.Run(ctx); errors.Is(err, runner.ErrWrongKey) {
+		fmt.Fprintf(stderr, "the engine at %s refused the runner key in %s: %v\n", gatewayAddress.Host, runnerKeyEnv, err)
+		return 1
+	} else if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

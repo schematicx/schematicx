@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // twoTicketHome is an initialised home serving the git clone of acme/widgets, whose fake GitHub admits issues 7 and 8
@@ -301,5 +303,107 @@ func TestRunnerStop_ExitsOneSayingSoOnAFolderWithNoRunner(t *testing.T) {
 	// Then it exits 1 saying no runner runs there
 	if code != 1 || !strings.Contains(stderr, "no schematicx runner runs on folder") || stdout != "" {
 		t.Errorf("runner stop = %d, stdout %q, stderr %q; want 1 saying no runner runs there", code, stdout, stderr)
+	}
+}
+
+func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) {
+	// Given a runner with no agent, started as runner start is, at a gateway that takes its first announcement and then
+	// refuses its key on every call
+	t.Setenv(runnerKeyEnv, "the-old-key")
+	var announced, taking atomic.Bool
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path == runner.ProtocolPath+"announce" && announced.CompareAndSwap(false, true) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.URL.Path == runner.ProtocolPath+"jobs/take" {
+			taking.Store(true)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"the runner key is missing or wrong"}`)
+	}))
+	t.Cleanup(gw.Close)
+	caught := make(chan os.Signal, 8)
+	signal.Notify(caught, os.Interrupt, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(caught) })
+	dir := t.TempDir()
+	opts, ok := parseRunnerStart([]string{"--dir", dir, "--gateway", gw.URL, "--name", "laptop"}, io.Discard)
+	if !ok {
+		t.Fatal("runner start's flags did not parse")
+	}
+	exited := make(chan runnerResult, 1)
+	go func() {
+		var errOut bytes.Buffer
+		code := runnerStart(opts, &errOut, slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
+		exited <- runnerResult{code: code, stderr: errOut.String()}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); !taking.Load(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the runner did not ask for a job")
+		}
+	}
+
+	// When runner stop is run on its folder
+	stopped := make(chan [3]string, 1)
+	go func() {
+		code, stdout, stderr := runCommand("runner", "stop", "--dir", dir)
+		stopped <- [3]string{strconv.Itoa(code), stdout, stderr}
+	}()
+
+	// Then runner start exits 1 within 10 s naming the key's variable, runner stop exits 0 saying it stopped, and the
+	// folder's lock can be taken again
+	select {
+	case result := <-exited:
+		if result.code != 1 || !strings.Contains(result.stderr, runnerKeyEnv) {
+			t.Errorf("runner start = %d, stderr %q; want 1 naming %s", result.code, result.stderr, runnerKeyEnv)
+		}
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		select {
+		case <-exited:
+			t.Fatal("runner start did not exit within 10 s of runner stop, only after an interrupt")
+		case <-time.After(10 * time.Second):
+			t.Fatal("runner start did not exit within 10 s of runner stop, nor of an interrupt after it")
+		}
+	}
+	select {
+	case got := <-stopped:
+		if got[0] != "0" || !strings.Contains(got[1], "stopped") {
+			t.Errorf("runner stop = %s, stdout %q, stderr %q; want 0 saying the runner stopped", got[0], got[1], got[2])
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("runner stop did not return after the runner exited")
+	}
+	unlock, err := lockFolder(runnerLockPath(dir), "busy")
+	if err != nil {
+		t.Fatalf("lock the runner's folder again: %v", err)
+	}
+	unlock()
+}
+
+func TestRunnerStart_LeavesTheGatewaysPasswordOutOfTheRefusedKeysMessage(t *testing.T) {
+	// Given a gateway that refuses the runner's key, at an address with a user and a password
+	t.Setenv(runnerKeyEnv, "the-old-key")
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"the runner key is missing or wrong"}`)
+	}))
+	t.Cleanup(gw.Close)
+	host := strings.TrimPrefix(gw.URL, "http://")
+	opts := runnerOptions{dir: t.TempDir(), gateway: "http://operator:hunter2@" + host, name: "laptop", maxAgents: 1}
+
+	// When a runner starts there
+	var stderr bytes.Buffer
+	code := serveRunner(t.Context(), nil, opts, &stderr, slog.New(slog.DiscardHandler))
+
+	// Then it exits 1 naming the gateway's host and the key's variable, without the password
+	got := stderr.String()
+	if code != 1 || !strings.Contains(got, host) || !strings.Contains(got, runnerKeyEnv) {
+		t.Errorf("runner start = %d, stderr %q; want 1 naming %s and %s", code, got, host, runnerKeyEnv)
+	}
+	if strings.Contains(got, "hunter2") {
+		t.Errorf("stderr %q holds the gateway's password", got)
 	}
 }

@@ -120,6 +120,10 @@ type ProtocolError struct {
 	Error string `json:"error"`
 }
 
+// WrongKeyText is the Error of the engine's 401 to a call without the right key. Client knows the engine's refusal of
+// its key by it from a proxy's own 401, so changing it changes the protocol.
+const WrongKeyText = "the runner key is missing or wrong"
+
 // VersionRefusal is the body of 426 Upgrade Required: the oldest protocol version the engine speaks.
 type VersionRefusal struct {
 	Error  string `json:"error"`
