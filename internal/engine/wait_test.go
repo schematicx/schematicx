@@ -101,6 +101,10 @@ func setPR(t *testing.T, f fixture, number int) {
 		number, "https://github.com/acme/widgets/pull/12"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.ExecContext(t.Context(), `INSERT OR REPLACE INTO ticket_pull_requests (work_item_id, number, url)
+		SELECT id, pr_number, pr_url FROM work_items WHERE number = 1`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // finishHeld runs G-1's agent at review, which finishes, so G-1 is held there.

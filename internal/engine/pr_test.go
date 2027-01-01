@@ -952,3 +952,24 @@ func TestOpenPR_KeepsTheIdentitiesTokenEnvOutOfTheSummaryClaudesEnvironment(t *t
 		t.Errorf("summary claude env lacks UNRELATED_SETTING=kept")
 	}
 }
+
+func TestOpenPR_SummaryPromptOfAGitHubIssueHoldsItsTitleAndBody(t *testing.T) {
+	// Given G-1 from GitHub issue #7 and a claude that saves the summary prompt it gets
+	gh := &pullsGitHub{}
+	f := prFixture(t, gh)
+	prompt := filepath.Join(t.TempDir(), "prompt")
+	fakePRSummary(t, `cat > '`+prompt+`'; echo Summary.`)
+
+	// When the agent commits a file and calls open_pr
+	openPRRun(t, f, commitScript(filepath.Join(t.TempDir(), "head")), "{}")
+
+	// Then the prompt holds the issue's title and body, and the PR's body closes #7
+	got := readFileTrimmed(t, prompt)
+	if !strings.Contains(got, "<issue_title>\nLabel the button\n</issue_title>") ||
+		!strings.Contains(got, "<issue_body>\nThe save button has no label.\n</issue_body>") {
+		t.Errorf("summary prompt = %q, want the issue's title and body", got)
+	}
+	if got, want := postedPRBody(t, gh), "Summary.\n\nCloses #7"; got != want {
+		t.Errorf("PR body = %q, want %q", got, want)
+	}
+}

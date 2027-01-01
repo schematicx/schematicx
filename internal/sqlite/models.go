@@ -275,6 +275,29 @@ type Ticket struct {
 	State     string
 }
 
+type TicketPullRequest struct {
+	WorkItemID int64
+	Number     int64
+	Url        string
+	NextRead   string
+}
+
+type TicketWrite struct {
+	ID               int64
+	WorkItemID       int64
+	Kind             string
+	State            string
+	Text             string
+	CreatedAt        string
+	Status           string
+	Attempts         int64
+	LastError        string
+	NextTry          string
+	Sent             int64
+	TrackerCommentID string
+	Link             string
+}
+
 type VisitGrant struct {
 	ID      int64
 	RunID   int64

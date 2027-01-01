@@ -198,7 +198,7 @@ func jiraTokens(tokens gateway.Tokens, cfg config.Config) gateway.Tokens {
 }
 
 // withJira is tracker, or with cfg's jira block a tracker sending Jira's keys to Jira through client and every other
-// key to tracker, so that a Jira ticket's writes end in ticket.ErrUnsupported, not in GitHub's parse of its key.
+// key to tracker, so that a Jira ticket's writes never reach GitHub's parse of its key.
 func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client) ticket.Tracker {
 	if cfg.Jira == nil {
 		return tracker
@@ -206,6 +206,14 @@ func withJira(tracker ticket.Tracker, cfg config.Config, client *gateway.Client)
 	return ticket.Dispatch{Default: tracker, Routes: []ticket.Route{{
 		Owns: jira.IsKey, Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site),
 	}}}
+}
+
+// jiraComments comments on the tickets of cfg's jira block through client; nil without a jira block.
+func jiraComments(cfg config.Config, client *gateway.Client) workitem.TicketCommenter {
+	if cfg.Jira == nil {
+		return nil
+	}
+	return jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site)
 }
 
 // newJiraPoller polls the projects of cfg's jira block for tickets labelled for the definition's factories, reading
@@ -226,7 +234,8 @@ func newJiraPoller(client *gateway.Client, opts startOptions, cfg config.Config,
 	return &workitem.Poller{
 		Tracker: jira.NewTracker(client.Jira(cfg.Jira.Site), cfg.Jira.Site), Trust: jira.NewTrust(cfg.Jira.TrustedAccountIDs),
 		Store: s, Definition: def, Repos: projects,
-		RepoOf: repoOf, Interval: opts.pollInterval, Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
+		RepoOf: repoOf, WritesOf: jira.TrackerName, Comments: jiraComments(cfg, client), Interval: opts.pollInterval,
+		Logger: logger.With("tracker", jira.TrackerName), Now: time.Now,
 		Zone: cfg.ScheduleLocation(), ProblemOf: jiraProblem(cfg.Jira.TokenEnv),
 		ListProblemOf: jiraListProblem,
 	}
@@ -874,8 +883,8 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 	engine := &agentrun.Engine{
 		Store: s, Definition: def, Repos: repoNames(cfg), Logger: logger, Now: time.Now,
 		Events: events, Listen: listener.Addr().String(), DesignHosts: cfg.DesignHosts,
-		Issues: tracker, Tickets: tracker, Labels: tracker, Pulls: throughGateway,
-		Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities, cfg),
+		Issues: tracker, Tickets: tracker, TicketComments: cfg.Jira != nil, Labels: tracker,
+		Pulls: throughGateway, Remote: throughGateway, Trust: trust, ForRun: runClients(throughGateway, identities, cfg),
 		MayMerge: settings.MayMerge, Posters: identityPosters(identities), JobLease: opts.jobLease,
 		PostersChecked: identitiesChecked.Load, OutsideReviewers: cfg.OutsideReviewers,
 		IdentityOrder: settings.Identities, OutsideReviewerOrder: cfg.OutsideReviewerOrder,
@@ -907,6 +916,7 @@ func serveHome(ctx context.Context, opts startOptions, listen func(addr string) 
 		if err := engine.CheckWaits(ctx); err != nil && ctx.Err() == nil {
 			logger.Error("check waits", "err", err)
 		}
+		engine.MirrorPullRequestsOnTickets(ctx)
 	}
 	workItems.GitHub = func() httpapi.GitHubStatus { return httpapi.GitHubStatusOf(poller.Problem()) }
 	workItems.UnreadableRepos = poller.UnreadableRepos

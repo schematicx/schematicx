@@ -150,12 +150,13 @@ A tracker does these operations:
 - **Read**: read one ticket as the tracker has it now.
 - **StartedBy**: name, per start signal of a ticket, whoever last gave it.
 - **SetState**: set a ticket's state on each move of its work item, showing the move the tracker's own way: GitHub
-  moves the station label, takes the trigger label off, and closes or reopens the issue.
+  moves the station label, takes the trigger label off, and closes or reopens the issue; Jira moves the ticket to In
+  progress and Done, never back ([Jira](#jira)).
 - **Newest**: name the newest ticket before a sub-task is created, so that one whose creation's answer was lost is
   looked for only among those created since.
 - **CreateSubTask** and **SubTasks**: create a sub-task of a ticket, marked blocked by other sub-tasks, and list a
   ticket's sub-tasks in the tracker's order.
-- **Comment**: post a comment on a ticket.
+- **Comment**: post a comment on a ticket, such as the link to a Jira ticket's PR.
 - **AddLabel**: put a label on a ticket, such as a merged sub-task's done label.
 - **List**: list a repo's tickets by state (not done, done or any) and label, newest first, as the agent tool
   `list_issues` does.
@@ -172,9 +173,10 @@ Two limits stay for now, until the first tracker that has them (#679): the engin
 number, which the agent picks a sub-task by, and a tracker that lists sub-tasks must also be able to close them, or a
 skipped or merged sub-task still counts as pending at `finish`.
 
-The engine keeps no record of the comments it posted. Each skip of a sub-issue posts its reason and then closes the
-sub-issue, so a skip after a person reopened it posts its reason again, even the same one, and a skip tried again after
-the closing failed posts it again too: a double comment is better than a lost one.
+Apart from a Jira ticket's PR comments ([Jira](#jira)), the engine keeps no record of the comments it posted. Each
+skip of a sub-issue posts its reason and then closes the sub-issue, so a skip after a person reopened it posts its
+reason again, even the same one, and a skip tried again after the closing failed posts it again too: a double comment
+is better than a lost one.
 
 A listing such as Started or List may miss a very recent change, so a ticket left out of one is looked for again in the next.
 
@@ -229,8 +231,44 @@ ticket can start one round later, about two minutes after it was labelled. When 
 until its `Retry-After` has passed; a wait of more than a few seconds shows in the client. A project whose search Jira
 rejects shows there too, while the other projects are still polled.
 
-The Jira tracker only reads: writing to Jira (states, comments, labels, sub-tasks) answers `ErrUnsupported`, so a Jira
-ticket's status and labels stay as people set them. Jira's webhooks and Jira Data Center are not supported.
+The engine writes two things to a Jira ticket, through the gateway ([gateway.md](gateway.md#jira)):
+
+- **Its status.** When its work item is admitted, the ticket moves to a status of category In progress, and once its PR
+  is merged, to one of category Done, with or without a merge station and also while the work item is still at a later
+  station, such as one that verifies the merge. The PR is read when the work item ends (`closeOutOnEnd`) and in the poll
+  rounds until it is merged (`MirrorPullRequestsOnTickets`): every five minutes while it is open or cannot be read, and
+  every hour once it is closed without a merge, since it can be reopened. A work item without a merged PR leaves its
+  ticket in progress. Each move takes a transition the ticket's workflow offers to that category that asks for no field:
+  the one to a status named In Progress or Done, or else the first; when Jira refuses one with a 400, the next fitting
+  one. A ticket already in that category or further along is not moved back. When the workflow offers no fitting move,
+  only one that asks for a field, or none that Jira takes, that is logged once as a warning and the ticket stays where it
+  is.
+- **One comment per PR**, with the PR's link, written in Markdown and converted to Jira's format. A stored PR whose
+  comment was never kept, as after a stop between the two, has it kept at the next poll round, to be sent like any other
+  write. Every PR stored for a work item counts, also one another PR replaced. A PR the engine never stored, because
+  GitHub's answer to its creation was lost, and that was merged before the next `open_pr` gets no comment and does not
+  move the ticket.
+
+The move to In progress is stored together with the work item, so a stop right after the admission does not lose it.
+
+The admission, `open_pr` or merge that makes a write only keeps it in the store and goes on, without waiting for Jira. A
+loop of its own, beside the polls, looks for pending writes every poll interval and sends those that are due one after
+another. A write made during such a round waits for the next one, which starts only when the round is over, so a slow
+round can delay it beyond the poll interval. A write Jira did not take, such as one failing on a network error or for
+want of a permission, is logged and stays pending. Up to its fifth failure it is tried again at the loop's next round.
+After the fifth it waits two minutes from that failure, then twice as long after each further one, up to an hour.
+
+Only a kept write is sent, and Done is kept only once In progress is. A ticket's moves are made in order, so Done waits
+for a pending In progress; a failing comment holds back no move. A comment whose answer was lost is looked for on the
+ticket, among the comments of the gateway's account, before it is sent again, so it is posted once; when comments are
+deleted during that look, it is looked for again at a later try instead of being sent.
+
+Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
+private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
+nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
+refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
+and stop, so that a retry pushes the new name. An agent that cannot change the repo, such as Codex in its read-only
+sandbox, is told to stop with the command for a person to run in the clone. Jira's webhooks and Jira Data Center are not supported.
 
 ## Identities
 
@@ -654,23 +692,23 @@ for. It asks for the scope the server's 401 names, else every scope its resource
 client when `listen` changed since the last sign-in. A sign-in declined in the browser ends `mcp connect` at once with
 exit 1, naming the OAuth error.
 
-A run whose station names a tool of such a server that has no access, or whose access the server refuses and that
-cannot be renewed, neither fails nor ends: before its agent starts, the run is queued again and the work item is held
-at its station, waiting for `mcp_sign_in` to that server. The wait is stored, so a restarted engine keeps it. The run
-gets a `sign_in_needed` event entry naming the server, and the work item's ticket one comment: `Waiting for a sign-in
-to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects to that server alone,
-with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the queued run starts by
-itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its queued spawns with
-it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a time: a second agent
-of it that needs another server while it waits is queued again with its own `sign_in_needed` entry, but the wait, and
-the one comment, stay the first server's; once that wait ends, the second agent starts again and, when it still needs
-its server, is held for it, with a comment then. A spawned agent that needs a sign-in while the work item waits
-for something else, such as its pull request's merge, is queued again the same way, keeps that wait, and starts again
-once it ends. When the access ends during a run and cannot be renewed,
-the agent's call of the server's tool answers an error naming `schematicx mcp connect <server>` and telling it to end
-its turn, and the run is held as above: once signed in, the run, main-line or spawned, resumes its agent's session in
-the worktree it left. A turn held before its agent starts keeps what it was resuming with, such as the person's reply
-or the spawns' results, and gets it once signed in. A resumed run adds to the tokens it used before the hold.
+A run whose station names a tool of such a server that has no access, or whose access the server refuses and that cannot
+be renewed, neither fails nor ends: before its agent starts, the run is queued again and the work item is held at its
+station, waiting for `mcp_sign_in` to that server. The wait is stored, so a restarted engine keeps it. The run gets a
+`sign_in_needed` event entry naming the server, and the work item's ticket, unless it is a Jira ticket, one comment:
+`Waiting for a sign-in to MCP server <server>: run schematicx mcp connect <server>.` On each pass, `CheckWaits` connects
+to that server alone, with no agent, and once it accepts its access ends the wait with a `signed_in` entry, so the
+queued run starts by itself; a sign-in to another server leaves it waiting. A spawned run is held the same way, and its
+queued spawns with it; its spawner keeps waiting and collects it once it ends. A work item waits for one server at a
+time: a second agent of it that needs another server while it waits is queued again with its own `sign_in_needed` entry,
+but the wait, and the one comment, stay the first server's; once that wait ends, the second agent starts again and, when
+it still needs its server, is held for it, with a comment then. A spawned agent that needs a sign-in while the work item
+waits for something else, such as its pull request's merge, is queued again the same way, keeps that wait, and starts
+again once it ends. When the access ends during a run and cannot be renewed, the agent's call of the server's tool
+answers an error naming `schematicx mcp connect <server>` and telling it to end its turn, and the run is held as above:
+once signed in, the run, main-line or spawned, resumes its agent's session in the worktree it left. A turn held before
+its agent starts keeps what it was resuming with, such as the person's reply or the spawns' results, and gets it once
+signed in. A resumed run adds to the tokens it used before the hold.
 
 Agents act as whoever signed in: a station's calls of the server can do whatever that account can. Sign in with an
 account of the factory's own, with only the rights its stations need, rather than a person's.

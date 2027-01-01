@@ -47,6 +47,14 @@ var errFinished = errors.New("the agent called finish")
 
 // Store keeps runs and their entries.
 type Store interface {
+	// TicketWrites keeps the writes to Jira tickets until Jira takes them.
+	workitem.TicketWrites
+	// PullRequestsMissingTicketWrites returns every PR work items from tracker's tickets ever had that lacks the
+	// comment with the PR's link or, when the PR's next read is due at now, the move to done.
+	PullRequestsMissingTicketWrites(ctx context.Context, tracker string, now time.Time) ([]factory.TicketPullRequest,
+		error)
+	// SetPullRequestNextRead keeps that PR pr of the work item letter-number is read again at next, not before.
+	SetPullRequestNextRead(ctx context.Context, letter string, number, pr int, next time.Time) error
 	// WorkItem returns the work item letter-number.
 	WorkItem(ctx context.Context, letter string, number int) (factory.WorkItem, error)
 	// ListWaitingWorkItems returns the work items that have no run or whose latest run is queued, oldest first.
@@ -393,6 +401,8 @@ type Engine struct {
 	// now, on RefreshIssue, and for the end check, sets the ticket's state on each move and closes it when its PR is
 	// merged at end; nil keeps the stored text on Retry and sets no state.
 	Tickets TicketTracker
+	// TicketComments says whether each PR's link is kept as a comment for its work item's Jira ticket.
+	TicketComments bool
 	// Labels adds the done label to a merged sub-issue; nil adds none.
 	Labels Labeler
 	// Pulls finds and opens the work item's PR for open_pr and the finish check; nil answers both an error.
@@ -2574,7 +2584,7 @@ func (r *Engine) moveTicket(ctx context.Context, w factory.WorkItem, to string) 
 			change.Trigger = st.StartsOn.Label
 		}
 	}
-	workitem.SetTicketState(ctx, r.Tickets, r.Logger, w, change)
+	workitem.SetTicketState(ctx, r.Tickets, r.Store, r.Logger, w, change, r.now())
 }
 
 func (r *Engine) findStation(factoryKey, station string) (factory.Factory, factory.Station, bool) {
@@ -2592,7 +2602,7 @@ func (r *Engine) findStation(factoryKey, station string) (factory.Factory, facto
 }
 
 // branchOf is the branch the work item w's run works on: the one an earlier run made, kept after a title edit, or
-// else a new name from w's title; a w with no repo yet has none.
+// else a new name from w's title, or from its key for a Jira ticket; a w with no repo yet has none.
 func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, branchMade bool) (string, error) {
 	if w.Repo == "" {
 		return "", nil
@@ -2605,6 +2615,9 @@ func (r *Engine) branchOf(ctx context.Context, runID int64, w factory.WorkItem, 
 		if found != "" {
 			return found, nil
 		}
+	}
+	if key := w.Ticket.JiraKey(); key != "" {
+		return factory.BranchFor(w.Ref(), key), nil
 	}
 	return factory.BranchFor(w.Ref(), w.Title), nil
 }

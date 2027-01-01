@@ -52,6 +52,7 @@ var allowedCalls = []allowedCall{
 	{"internal/engine/commentpr.go", "CreateComment", "comment_pr comments on a pull request"},
 	{"internal/engine/commentpr.go", "PullRequestComments", "comment_pr looks for its comment on a pull request"},
 	{"internal/engine/pr.go", "PullRequestComments", "read_pr reads a pull request's conversation"},
+	{"internal/jira/jiratest/jiratest.go", "Issue", "jira.Issue is Jira's issue type, which the fake Jira answers"},
 }
 
 var repoRoot = filepath.Join("..", "..")
