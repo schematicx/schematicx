@@ -153,7 +153,6 @@ func printSchedules(w io.Writer, def factory.Definition, now time.Time, zone *ti
 	}
 }
 
-// printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.
 // jiraStatusStations is, per project of cfg's jira block, the station keys its statuses name.
 func jiraStatusStations(cfg config.Config) map[string][]string {
 	if cfg.Jira == nil {
@@ -166,6 +165,7 @@ func jiraStatusStations(cfg config.Config) map[string][]string {
 	return stations
 }
 
+// printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.
 func printDefinitionError(w io.Writer, folder string, err error) {
 	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {
