@@ -319,10 +319,12 @@ func (l *Local) drain(takingCtx context.Context, stopTaking func(), stopAll cont
 				l.logger().Info("draining: the running agents finish, no new run starts")
 			}
 		}
-		if announced && busy.idle() {
+		if announced {
+			// Asked also while busy, so a refused key is seen while a silent agent runs.
+			idle := busy.idle()
 			var held int
 			held, err = l.Jobs.HeldPlaces(takingCtx, l.holder())
-			if err == nil && held == 0 && busy.idle() {
+			if err == nil && held == 0 && idle && busy.idle() {
 				stopTaking()
 				return
 			}

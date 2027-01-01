@@ -432,6 +432,51 @@ func TestLocal_DrainStopsTheRunningTurnWhenTheEngineRefusesTheKey(t *testing.T) 
 	})
 }
 
+// placesRefusingJobs is drainingJobs at an engine that refuses the runner's key after it took the draining announcement.
+type placesRefusingJobs struct{ *drainingJobs }
+
+func (p *placesRefusingJobs) HeldPlaces(context.Context, string) (int, error) {
+	return 0, fmt.Errorf("%w: %w: places answered 401", runner.ErrCallRefused, runner.ErrWrongKey)
+}
+
+func TestLocal_DrainStopsASilentTurnWhenTheKeyIsRefusedAfterTheDrainingAnnouncement(t *testing.T) {
+	// Given a local runner whose claude said one and then waits in silence, at an engine that takes the draining
+	// announcement and refuses the key after it
+	dir := t.TempDir()
+	started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+	jobs := &placesRefusingJobs{
+		drainingJobs: newDrainingJobs(runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."}),
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{
+		Jobs: jobs, Work: gatedClaude(t, started, release), Drain: drain, DrainPoll: 5 * time.Millisecond,
+		ShutdownReportLimit: 100 * time.Millisecond,
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(ctx) }()
+	waitUntil(t, "claude starting", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+
+	// When it drains
+	close(drain)
+
+	// Then Run returns an error of the refused key, though claude was never released
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		cancel()
+		<-returned
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+}
+
 // awayWhileDrainingJobs is drainingJobs at an engine that is away while the runner drains, until answer is called:
 // each draining announcement until then fails as a call whose time ran out.
 type awayWhileDrainingJobs struct {
