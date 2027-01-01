@@ -114,4 +114,4 @@ Another sandbox, such as a container or a virtual machine of your own, works as 
   on;
 - storage that is kept when the sandbox stops, for Schematicx's home, the clone and the sign-ins.
 
-Build Schematicx in it as the [quick start](../README.md#quick-start) does, or as the kit's install steps do.
+Install Schematicx in it as the [quick start](../README.md#quick-start) does, or as the kit's install steps do.

@@ -49,13 +49,6 @@ git tag -a v0.1.0 -m v0.1.0 <commit on main>
 git push origin v0.1.0
 ```
 
-## After the first release
-
-Until `v0.1.0` is out, `README.md`'s quick start builds from source, since the one-line install finds no latest
-release. Once the workflow has published `v0.1.0`, put the one-line install first in `README.md` again: make "Install a
-release" the quick start, followed by `schematicx init` and `schematicx start`, drop the trial release
-`v0.1.0-rc.1` and the note that the first release is on its way, and move building from source below it.
-
 ## What the workflow does
 
 1. `checks` runs CI (`.github/workflows/ci.yml`) on the tagged commit: the same check-go, check-web and check-design
