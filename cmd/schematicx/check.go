@@ -38,6 +38,7 @@ type checkSettings struct {
 	identities []string
 	outside    []string
 	mcpServers []string
+	jira       map[string][]string
 	hasCfg     bool
 }
 
@@ -66,6 +67,7 @@ func loadCheckSettings(flagHome, gatewayFolder string) (checkSettings, error) {
 	settings.identities = identityNames(cfg)
 	settings.outside = outsideReviewerNames(cfg)
 	settings.mcpServers = mcpServerNames(cfg)
+	settings.jira = jiraStatusStations(cfg)
 	if gatewayFolder == "" {
 		return settings, nil
 	}
@@ -109,6 +111,7 @@ func check(opts checkOptions, folders []string, stdout, stderr io.Writer, logger
 			problems := append(definition.CheckRepos(def, settings.served),
 				definition.CheckIdentities(def, settings.identities, settings.outside)...)
 			problems = append(problems, definition.CheckMCPServers(def, settings.mcpServers)...)
+			problems = append(problems, definition.CheckJiraStatuses(def, settings.jira)...)
 			if len(problems) > 0 {
 				err = problems
 			}
@@ -151,6 +154,18 @@ func printSchedules(w io.Writer, def factory.Definition, now time.Time, zone *ti
 }
 
 // printDefinitionError writes each problem from definition.Read on its own line, with its file joined to folder.
+// jiraStatusStations is, per project of cfg's jira block, the station keys its statuses name.
+func jiraStatusStations(cfg config.Config) map[string][]string {
+	if cfg.Jira == nil {
+		return nil
+	}
+	stations := make(map[string][]string, len(cfg.Jira.Projects))
+	for _, p := range cfg.Jira.Projects {
+		stations[p.Key] = slices.Collect(maps.Keys(p.Statuses))
+	}
+	return stations
+}
+
 func printDefinitionError(w io.Writer, folder string, err error) {
 	var problems definition.ProblemErrors
 	if !errors.As(err, &problems) {

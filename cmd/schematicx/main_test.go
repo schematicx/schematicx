@@ -574,6 +574,54 @@ func TestCheck_WithAHomeRefusesAToolOfAnMCPServerTheConfigDoesNotName(t *testing
 	}
 }
 
+func writeJiraCheckHome(t *testing.T, statuses string) (home, dir string) {
+	t.Helper()
+	home = writeCheckHome(t, "")
+	f, err := os.OpenFile(filepath.Join(home, "config.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("jira:\n  site: https://acme.atlassian.net\n  projects:\n" +
+		"    - { key: ABC, repo: acme/widgets, statuses: " + statuses + " }\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = t.TempDir()
+	writeFile(t, dir, "factories/full/factory.yaml", "name: Full\nletter: F\ncolor: red\n")
+	writeFile(t, dir, "factories/full/stations/build.md", "---\nstarts_on: { label: ready }\nnext: review\n---\nB.\n")
+	writeFile(t, dir, "factories/full/stations/review.md", "---\nnext: end\n---\nR.\n")
+	return home, dir
+}
+
+func TestCheck_WithAHomeRefusesAJiraStatusForAStationNoFactoryHas(t *testing.T) {
+	// Given a home whose jira project ABC names reviw in its statuses, and a factory with build and review
+	home, dir := writeJiraCheckHome(t, "{ build: In Progress, reviw: In Review }")
+
+	// When checking the definition with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it exits 1 naming the project and reviw
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "project ABC") || !strings.Contains(stderr, "reviw") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 1 naming ABC and reviw", code, stdout, stderr)
+	}
+}
+
+func TestCheck_WithAHomeTakesJiraStatusesForTheFactorysStationsAndEnd(t *testing.T) {
+	// Given a home whose jira project ABC names build, review and end, and a factory with build and review
+	home, dir := writeJiraCheckHome(t, "{ build: In Progress, review: In Review, end: Done }")
+
+	// When checking the definition with the home
+	code, stdout, stderr := runCommand("check", "--home", home, dir)
+
+	// Then it prints ok and exits 0
+	if code != 0 || !strings.HasPrefix(stdout, "ok "+dir+"\n") {
+		t.Errorf("check = %d, stdout %q, stderr %q; want 0 and ok", code, stdout, stderr)
+	}
+}
+
 func TestCheck_WithAHomeRefusesAnApprovedNameTheConfigDoesNotName(t *testing.T) {
 	// Given a home naming no identities and a station whose exit requires vega's approval
 	home := writeCheckHome(t, "")

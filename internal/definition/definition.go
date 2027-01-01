@@ -684,6 +684,30 @@ func CheckMCPServers(def factory.Definition, servers []string) ProblemErrors {
 	return problems
 }
 
+// CheckJiraStatuses refuses a station key of a Jira project's statuses that no factory of def has as a station and that
+// is not end, since a ticket would never move to it; projects is each project key's station keys.
+func CheckJiraStatuses(def factory.Definition, projects map[string][]string) ProblemErrors {
+	stations := map[string]bool{factory.End: true}
+	for _, f := range def.Factories {
+		for _, station := range f.Stations {
+			stations[station.Name] = true
+		}
+	}
+	var problems ProblemErrors
+	for _, project := range slices.Sorted(maps.Keys(projects)) {
+		for _, key := range slices.Sorted(slices.Values(projects[project])) {
+			if stations[key] {
+				continue
+			}
+			problems = append(problems, Problem{
+				Message: fmt.Sprintf("jira's project %s names station %s in statuses, which no factory has: "+
+					"use a station's key or end in config.yaml", project, key),
+			})
+		}
+	}
+	return problems
+}
+
 // StationsUsingMCPServer gives the stations whose tools name MCP server server, each once as <factory key>/<station
 // name>, in the definition's order.
 func StationsUsingMCPServer(def factory.Definition, server string) []string {
