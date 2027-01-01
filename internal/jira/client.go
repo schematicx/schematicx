@@ -3,6 +3,7 @@
 package jira
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +39,7 @@ const (
 const maxBodyBytes = 32 << 20
 
 // issueFields are the fields of an issue a Client asks Jira for.
-const issueFields = "summary,description,labels,status,creator,reporter,created"
+const issueFields = "summary,description,labels,status,creator,reporter,created,parent,issuetype,project,issuelinks"
 
 // Client calls Jira Cloud's REST API v3 at a site with an access, sent as Basic authorization.
 type Client struct {
@@ -85,7 +86,60 @@ type Fields struct {
 	Reporter *User `json:"reporter,omitempty"`
 	// Created is when the issue was created, as Jira writes it (2026-12-01T10:00:00.000+0000).
 	Created string `json:"created"`
+	// Parent is the issue a sub-task belongs to, nil for an issue that is none.
+	Parent *LinkedIssue `json:"parent,omitempty"`
+	// Subtasks are the issue's own sub-tasks, without an epic's other children; only GetIssue asks for them.
+	Subtasks  []LinkedIssue `json:"subtasks,omitempty"`
+	IssueType *IssueType    `json:"issuetype,omitempty"`
+	Project   *Project      `json:"project,omitempty"`
+	// IssueLinks are the issue's links to other issues, each naming the other one.
+	IssueLinks []IssueLink `json:"issuelinks,omitempty"`
 }
+
+// IssueType is a kind of Jira issue, such as Task; Subtask tells a kind whose issues each have a parent.
+type IssueType struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Subtask bool   `json:"subtask"`
+}
+
+// Project is the Jira project an issue is kept in.
+type Project struct {
+	ID  string `json:"id,omitempty"`
+	Key string `json:"key"`
+}
+
+// LinkedIssue is another issue as a field or link of an issue names it: its id, key, summary and status.
+type LinkedIssue struct {
+	ID     string       `json:"id,omitempty"`
+	Key    string       `json:"key"`
+	Fields LinkedFields `json:"fields"`
+}
+
+// LinkedFields are the fields Jira answers of a LinkedIssue.
+type LinkedFields struct {
+	Summary string `json:"summary,omitempty"`
+	Status  Status `json:"status"`
+}
+
+// IssueLink is a link of an issue to another one: of an issue blocked by another, Type is Blocks and InwardIssue the
+// blocker; of the blocker, OutwardIssue is the issue it blocks.
+type IssueLink struct {
+	ID           string       `json:"id,omitempty"`
+	Type         LinkType     `json:"type"`
+	InwardIssue  *LinkedIssue `json:"inwardIssue,omitempty"`
+	OutwardIssue *LinkedIssue `json:"outwardIssue,omitempty"`
+}
+
+// LinkType is a kind of issue link, such as Blocks, with its words for each end.
+type LinkType struct {
+	Name    string `json:"name"`
+	Inward  string `json:"inward,omitempty"`
+	Outward string `json:"outward,omitempty"`
+}
+
+// BlocksLink is the name of Jira's link type of an issue that blocks another.
+const BlocksLink = "Blocks"
 
 // Status is an issue's status and the category Jira groups it in.
 type Status struct {
@@ -152,7 +206,7 @@ func (c *Client) Search(ctx context.Context, jql string) ([]Issue, error) {
 // GetIssue returns the issue with key (ABC-12) as Jira has it now.
 func (c *Client) GetIssue(ctx context.Context, key string) (Issue, error) {
 	var issue Issue
-	query := url.Values{"fields": {issueFields}}
+	query := url.Values{"fields": {issueFields + ",subtasks"}}
 	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key), query, &issue); err != nil {
 		return Issue{}, fmt.Errorf("read Jira issue %s: %w", key, err)
 	}
@@ -184,6 +238,156 @@ func (c *Client) Changelog(ctx context.Context, key string) (Changelog, error) {
 	}
 }
 
+// Transition is a move Jira offers an issue from its status: its id, the status it leads to and whether it asks for a
+// field.
+type Transition struct {
+	ID string `json:"id"`
+	To Status `json:"to"`
+	// NeedsField tells that the move has a required field without a default, which a move by id alone leaves empty.
+	NeedsField bool `json:"needsField"`
+}
+
+// Transitions returns the moves Jira offers the issue with key (ABC-12) from its status now.
+func (c *Client) Transitions(ctx context.Context, key string) ([]Transition, error) {
+	var answer struct {
+		Transitions []struct {
+			ID     string `json:"id"`
+			To     Status `json:"to"`
+			Fields map[string]struct {
+				Required        bool `json:"required"`
+				HasDefaultValue bool `json:"hasDefaultValue"`
+			} `json:"fields"`
+		} `json:"transitions"`
+	}
+	query := url.Values{"expand": {"transitions.fields"}}
+	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", query, &answer); err != nil {
+		return nil, fmt.Errorf("read the transitions of Jira issue %s: %w", key, err)
+	}
+	transitions := make([]Transition, 0, len(answer.Transitions))
+	for _, t := range answer.Transitions {
+		needsField := false
+		for _, field := range t.Fields {
+			needsField = needsField || field.Required && !field.HasDefaultValue
+		}
+		transitions = append(transitions, Transition{ID: t.ID, To: t.To, NeedsField: needsField})
+	}
+	return transitions, nil
+}
+
+// Transition moves the issue with key (ABC-12) by the transition with id.
+func (c *Client) Transition(ctx context.Context, key, id string) error {
+	body := map[string]any{"transition": map[string]string{"id": id}}
+	if err := c.post(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/transitions", body, nil); err != nil {
+		return fmt.Errorf("move Jira issue %s by transition %s: %w", key, id, err)
+	}
+	return nil
+}
+
+// Comment is a comment on a Jira issue: its id, who wrote it, and its text in Jira's document format (ADF).
+type Comment struct {
+	ID     string          `json:"id"`
+	Author User            `json:"author"`
+	Body   json.RawMessage `json:"body"`
+}
+
+// AddComment posts body, a document in Jira's format (ADF), as a comment on the issue with key (ABC-12) and answers
+// the comment's id.
+func (c *Client) AddComment(ctx context.Context, key string, body json.RawMessage) (string, error) {
+	var added struct {
+		ID string `json:"id"`
+	}
+	path := "/rest/api/3/issue/" + url.PathEscape(key) + "/comment"
+	if err := c.post(ctx, path, map[string]json.RawMessage{"body": body}, &added); err != nil {
+		return "", fmt.Errorf("comment on Jira issue %s: %w", key, err)
+	}
+	if added.ID == "" {
+		return "", fmt.Errorf("comment on Jira issue %s: Jira named no comment", key)
+	}
+	return added.ID, nil
+}
+
+// CommentPage is one page of an issue's comments and how many the issue has in all.
+type CommentPage struct {
+	Comments []Comment `json:"comments"`
+	Total    int       `json:"total"`
+}
+
+// Comments returns a page of the comments on the issue with key (ABC-12), oldest first, from the one after the first
+// startAt.
+func (c *Client) Comments(ctx context.Context, key string, startAt int) (CommentPage, error) {
+	query := url.Values{"startAt": {strconv.Itoa(startAt)}, "maxResults": {"100"}, "orderBy": {"created"}}
+	var page CommentPage
+	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key)+"/comment", query, &page); err != nil {
+		return CommentPage{}, fmt.Errorf("read the comments of Jira issue %s: %w", key, err)
+	}
+	return page, nil
+}
+
+// IssueTypes returns the kinds of issue that can be created in project (ABC), reading them page by page.
+func (c *Client) IssueTypes(ctx context.Context, project string) ([]IssueType, error) {
+	var types []IssueType
+	for {
+		query := url.Values{"startAt": {strconv.Itoa(len(types))}, "maxResults": {"100"}}
+		var page struct {
+			IssueTypes []IssueType `json:"issueTypes"`
+			Total      int         `json:"total"`
+		}
+		path := "/rest/api/3/issue/createmeta/" + url.PathEscape(project) + "/issuetypes"
+		if err := c.get(ctx, path, query, &page); err != nil {
+			return nil, fmt.Errorf("read the issue types of Jira project %s: %w", project, err)
+		}
+		types = append(types, page.IssueTypes...)
+		if len(page.IssueTypes) == 0 || len(types) >= page.Total {
+			return types, nil
+		}
+	}
+}
+
+// NewIssue is an issue to be created: its project, the id of its issue type, its parent's key for a sub-task, its
+// summary and its description, a document in Jira's format (ADF).
+type NewIssue struct {
+	Project     string          `json:"project"`
+	IssueType   string          `json:"issueType"`
+	Parent      string          `json:"parent,omitempty"`
+	Summary     string          `json:"summary"`
+	Description json.RawMessage `json:"description,omitempty"`
+}
+
+// CreateJiraIssue creates the issue in describes and answers its id and key.
+func (c *Client) CreateJiraIssue(ctx context.Context, in NewIssue) (Issue, error) {
+	fields := map[string]any{
+		"project": map[string]string{"key": in.Project}, "issuetype": map[string]string{"id": in.IssueType},
+		"summary": in.Summary,
+	}
+	if in.Parent != "" {
+		fields["parent"] = map[string]string{"key": in.Parent}
+	}
+	if len(in.Description) > 0 {
+		fields["description"] = in.Description
+	}
+	var created Issue
+	if err := c.post(ctx, "/rest/api/3/issue", map[string]any{"fields": fields}, &created); err != nil {
+		return Issue{}, fmt.Errorf("create a Jira issue in %s: %w", in.Project, err)
+	}
+	if created.Key == "" {
+		return Issue{}, fmt.Errorf("create a Jira issue in %s: Jira named no issue", in.Project)
+	}
+	return Issue{ID: created.ID, Key: created.Key}, nil
+}
+
+// AddBlockLink links the issue with key blocker (ABC-12) to the one with key blocked as blocking it.
+func (c *Client) AddBlockLink(ctx context.Context, blocker, blocked string) error {
+	// Despite the names, inwardIssue is the blocker, as in a read: github.com/atlassian/atlassian-mcp-server/issues/112.
+	body := map[string]any{
+		"type": map[string]string{"name": BlocksLink}, "inwardIssue": map[string]string{"key": blocker},
+		"outwardIssue": map[string]string{"key": blocked},
+	}
+	if err := c.post(ctx, "/rest/api/3/issueLink", body, nil); err != nil {
+		return fmt.Errorf("mark Jira issue %s blocked by %s: %w", blocked, blocker, err)
+	}
+	return nil
+}
+
 // Myself returns the accountId of the account the access belongs to, asking Jira until it has answered once.
 func (c *Client) Myself(ctx context.Context) (string, error) {
 	c.mu.Lock()
@@ -205,15 +409,29 @@ func (c *Client) Myself(ctx context.Context) (string, error) {
 	return me.AccountID, nil
 }
 
-// get sends a GET of path with query and decodes the answer into into. After a 429 no call of c reaches Jira for as long
-// as its Retry-After says: a wait of at most maxWaitInCall is waited out within ctx and the GET sent again, at most
-// maxTries times in all, and a longer one answers the 429 at once.
+// get sends a GET of path with query and decodes the answer into into, as send does.
 func (c *Client) get(ctx context.Context, path string, query url.Values, into any) error {
+	return c.send(ctx, http.MethodGet, path, query, nil, into)
+}
+
+// post sends a POST of body, as JSON, to path and decodes the answer into into, which may be nil, as send does.
+func (c *Client) post(ctx context.Context, path string, body, into any) error {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encode POST %s: %w", path, err)
+	}
+	return c.send(ctx, http.MethodPost, path, nil, encoded, into)
+}
+
+// send sends a method request of path with query and body and decodes the answer into into, unless into is nil. After
+// a 429 no call of c reaches Jira for as long as its Retry-After says: a wait of at most maxWaitInCall is waited out
+// within ctx and the request sent again, at most maxTries times in all, and a longer one answers the 429 at once.
+func (c *Client) send(ctx context.Context, method, path string, query url.Values, body []byte, into any) error {
 	for try := 1; ; try++ {
 		if err := c.waitOutLimit(ctx); err != nil {
 			return err
 		}
-		wait, err := c.getOnce(ctx, path, query, into)
+		wait, err := c.sendOnce(ctx, method, path, query, body, into)
 		if wait == 0 {
 			return err
 		}
@@ -256,8 +474,11 @@ func (c *Client) waitOutLimit(ctx context.Context) error {
 	}
 }
 
-// getOnce sends one GET; a 429 answers its error with the wait before the next try, which is zero for any other answer.
-func (c *Client) getOnce(ctx context.Context, path string, query url.Values, into any) (time.Duration, error) {
+// sendOnce sends one request; a 429 answers its error with the wait before the next try, which is zero for any other
+// answer.
+func (c *Client) sendOnce(
+	ctx context.Context, method, path string, query url.Values, body []byte, into any,
+) (time.Duration, error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -268,12 +489,19 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reqBody)
 	if err != nil {
-		return 0, fmt.Errorf("build GET %s: %w", path, err)
+		return 0, fmt.Errorf("build %s %s: %w", method, path, err)
 	}
 	req.Header.Set("Authorization", "Basic "+c.authorization)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return 0, err
@@ -282,23 +510,26 @@ func (c *Client) getOnce(ctx context.Context, path string, query url.Values, int
 	if resp.StatusCode == http.StatusTooManyRequests {
 		// The body is left unread: a slow one would hold back the wait every other call keeps to.
 		return retryAfter(resp.Header.Get("Retry-After"), time.Now()),
-			&StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode}
+			&StatusError{Method: method, Path: path, Code: resp.StatusCode}
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	answer, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	// The status holds even when the body broke off.
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return 0, &StatusError{
-			Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: errorMessages(body, c.authorization),
+			Method: method, Path: path, Code: resp.StatusCode, Messages: errorMessages(answer, c.authorization),
 		}
 	}
 	if readErr != nil {
-		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: readErr}
+		return 0, &BodyReadError{Method: method, Path: path, Err: readErr}
 	}
-	if messages := errorMessages(body, c.authorization); messages != "" {
-		return 0, &StatusError{Method: http.MethodGet, Path: path, Code: resp.StatusCode, Messages: messages}
+	if messages := errorMessages(answer, c.authorization); messages != "" {
+		return 0, &StatusError{Method: method, Path: path, Code: resp.StatusCode, Messages: messages}
 	}
-	if err := json.Unmarshal(body, into); err != nil {
-		return 0, &BodyReadError{Method: http.MethodGet, Path: path, Err: err}
+	if into == nil {
+		return 0, nil
+	}
+	if err := json.Unmarshal(answer, into); err != nil {
+		return 0, &BodyReadError{Method: method, Path: path, Err: err}
 	}
 	return 0, nil
 }

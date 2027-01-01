@@ -56,9 +56,11 @@ type finishBox struct {
 	keep func(factory.FinishBox)
 	// body is the work item's issue body, where fetch_design finds the design files to fetch.
 	body string
-	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled.
-	issue int
-	title string
+	// issue and title are the work item's issue number and title, which open_pr's PR closes and is titled. A Jira
+	// ticket's title is its key alone, which ticketKey holds.
+	issue     int
+	title     string
+	ticketKey string
 }
 
 // set keeps f and closes done, or answers false when the run has finished already.
@@ -257,8 +259,12 @@ func (r *Engine) reopenFinishBox(ctx context.Context, runID int64, w factory.Wor
 	parked bool,
 ) *finishBox {
 	storeCtx := context.WithoutCancel(ctx)
+	title, key := w.Title, w.Ticket.JiraKey()
+	if key != "" {
+		title = key
+	}
 	box := &finishBox{
-		done: make(chan struct{}), body: w.Body, issue: github.IssueNumber(w.Ticket), title: w.Title,
+		done: make(chan struct{}), body: w.Body, issue: github.IssueNumber(w.Ticket), title: title, ticketKey: key,
 		finish: held.Finish, failure: held.Failure, refusals: held.Refusals, signIn: held.SignIn,
 		signInResume: held.SignInResume, asked: parked,
 		keep: func(held factory.FinishBox) { r.keepFinishBox(storeCtx, runID, held) },

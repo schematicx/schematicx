@@ -635,3 +635,198 @@ func TestClient_TakesTheJobAnsweredAsItsContextEnds(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestClient_TellsARefusalOfItsKeyFromOtherRefusals(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		status int
+		text   string
+		wrong  bool
+	}{
+		{"the engine's 401", http.StatusUnauthorized, "the runner key is missing or wrong", true},
+		{"a proxy's 401", http.StatusUnauthorized, "sign in to the proxy", false},
+		{"403", http.StatusForbidden, "the runner key is missing or wrong", false},
+		{"400", http.StatusBadRequest, "the runner key is missing or wrong", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Given an engine's side that answers every call with the status and text
+			var tries atomic.Int32
+			client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+				tries.Add(1)
+				w.WriteHeader(c.status)
+				writeJSON(t, w, runner.ProtocolError{Error: c.text})
+			})
+
+			// When announcing, for at most 10 seconds
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+			// Then the error is a refusal, one of the key only for the engine's 401, after one try
+			if !errors.Is(err, runner.ErrCallRefused) {
+				t.Errorf("Announce: %v, want runner.ErrCallRefused", err)
+			}
+			if got := errors.Is(err, runner.ErrWrongKey); got != c.wrong {
+				t.Errorf("errors.Is(%v, ErrWrongKey) = %v, want %v", err, got, c.wrong)
+			}
+			if got := tries.Load(); got != 1 {
+				t.Errorf("tries = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestClient_KeepsARefusalOfItsKeyThatCameAsItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine whose refusal of the key arrives just as the call's context ends
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			cancel()
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(strings.NewReader(`{"error":"the runner key is missing or wrong"}`)),
+			}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then the error is the refusal of the key
+	if !errors.Is(err, runner.ErrWrongKey) {
+		t.Errorf("Announce: %v, want runner.ErrWrongKey", err)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestClient_KeepsARefusalOfItsKeyWhoseBodyComesAfterItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine whose refusal of the key has arrived up to its body, which comes 100 ms after the call's
+	// context ended
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := strings.NewReader(`{"error":"the runner key is missing or wrong"}`)
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(readerFunc(func(p []byte) (int, error) {
+					if ctx.Err() == nil {
+						cancel()
+						select {
+						case <-req.Context().Done():
+							return 0, req.Context().Err()
+						case <-time.After(100 * time.Millisecond):
+						}
+					}
+					return body.Read(p)
+				})),
+			}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then the error is the refusal of the key
+	if !errors.Is(err, runner.ErrWrongKey) {
+		t.Errorf("Announce: %v, want runner.ErrWrongKey", err)
+	}
+}
+
+func TestClient_GivesUpSoonOnARefusalWhoseBodyDoesNotComeAfterItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a 401 whose body never comes, and a call allowed an hour whose context ends while it waits for the body
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client := &runner.Client{
+		BaseURL: "http://engine.example.com", Key: "k", CallTimeout: time.Hour,
+		HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized, Header: http.Header{},
+				Body: io.NopCloser(readerFunc(func([]byte) (int, error) {
+					cancel()
+					<-req.Context().Done()
+					return 0, req.Context().Err()
+				})),
+			}, nil
+		})},
+	}
+	returned := make(chan error, 1)
+
+	// When announcing
+	go func() { returned <- client.Announce(ctx, "r1", runner.Announcement{Places: 1}) }()
+
+	// Then it fails as cancelled long before the hour passed
+	select {
+	case err := <-returned:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Announce: %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("Announce still waits for the body 5 seconds after its context ended")
+	}
+}
+
+func TestClient_SendsNothingOnceItsContextEnded(t *testing.T) {
+	t.Parallel()
+
+	// Given a call's context that has ended
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var sent atomic.Int32
+	client := &runner.Client{BaseURL: "http://engine.example.com", Key: "k", HTTP: &http.Client{
+		Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			sent.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody}, nil
+		}),
+	}}
+
+	// When announcing
+	err := client.Announce(ctx, "r1", runner.Announcement{Places: 1})
+
+	// Then it fails as cancelled and no request was sent
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Announce: %v, want context.Canceled", err)
+	}
+	if n := sent.Load(); n != 0 {
+		t.Errorf("requests sent = %d, want 0", n)
+	}
+}
+
+func TestClient_SendsACallAgainAfterA5xxAnswerWithoutCallingItARefusal(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers 503 twice, then takes the call
+	var tries atomic.Int32
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		if tries.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// When announcing
+	err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 1})
+
+	// Then the announcement was taken on the third try
+	if got := tries.Load(); got != 3 {
+		t.Errorf("tries = %d, want 3", got)
+	}
+	if err != nil {
+		t.Errorf("Announce: %v", err)
+	}
+}

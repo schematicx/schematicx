@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -212,11 +213,20 @@ func TestSkipSubissue_AnswersThatAWorkItemWithoutAnIssueHasNone(t *testing.T) {
 	}
 }
 
-// refusingTracker is the memory tracker, except that it refuses the next refuseComments comments.
+// refusingTracker is the memory tracker, except that it refuses the next refuseComments comments, and answers
+// closeErr, when set, to each move to done.
 type refusingTracker struct {
 	*trackertest.Memory
 	mu             sync.Mutex
 	refuseComments int
+	closeErr       error
+}
+
+func (tr *refusingTracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
+	if change.State == factory.Done && tr.closeErr != nil {
+		return tr.closeErr
+	}
+	return tr.Memory.SetState(ctx, key, change)
 }
 
 func (tr *refusingTracker) Comment(ctx context.Context, key, markdown string) error {
@@ -326,5 +336,75 @@ func TestSkipSubissue_ASkipAfterAPersonReopenedTheSubIssuePostsTheSameReasonAgai
 	}
 	if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
 		t.Errorf("comments on #8 (-want +got):\n%s", diff)
+	}
+}
+
+func TestSkipSubissue_RecordsASkipTheTrackerCannotCloseAndCountsItAsSkipped(t *testing.T) {
+	for name, closeErr := range map[string]error{
+		"no states":       fmt.Errorf("set acme/widgets#8: %w", ticket.ErrUnsupported),
+		"no fitting move": fmt.Errorf("move acme/widgets#8: %w", ticket.ErrNoFittingMove),
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Given acme/widgets#7 with open sub-task #8 in a tracker that cannot close it, answering closeErr
+			tracker := &refusingTracker{closeErr: closeErr}
+			f := memorySkipFixture(t, tracker)
+			dir := t.TempDir()
+
+			// When the agent skips #8, lists the sub-issues and finishes
+			skipSubissueRun(t, f,
+				skipCall(dir, "skip", "skip_subissue", skipArgs(8, "not needed")),
+				skipCall(dir, "list", "list_subissues", "{}"),
+				finishInto(filepath.Join(dir, "finish")))
+
+			// Then the skip is commented and accepted saying #8 stays open, a skipped entry left open is stored,
+			// list_subissues shows #8 skipped and finish is accepted
+			want := []string{"Skipped: not needed\n\n<!-- schematicx kind=skip ref=G-1 -->"}
+			if diff := cmp.Diff(want, tracker.Comments("acme/widgets#8")); diff != "" {
+				t.Errorf("comments on #8 (-want +got):\n%s", diff)
+			}
+			skip := readToolAnswer(t, filepath.Join(dir, "skip"))
+			if skip.IsError || !strings.Contains(skip.Content[0].Text, "stays open in the tracker") {
+				t.Errorf("skip_subissue = %+v, want it accepted saying #8 stays open", skip)
+			}
+			at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
+			wantEntries := []factory.SubissueData{
+				{Action: "skipped", Number: 8, Title: "Add the label", At: at, LeftOpen: true},
+			}
+			if diff := cmp.Diff(wantEntries, subissueEntries(t, f)); diff != "" {
+				t.Errorf("subissue entries (-want +got):\n%s", diff)
+			}
+			list := readToolAnswer(t, filepath.Join(dir, "list"))
+			if !strings.Contains(list.Content[0].Text, "#8 [skipped] Add the label") {
+				t.Errorf("list_subissues = %q, want #8 [skipped]", list.Content[0].Text)
+			}
+			if finish := readToolAnswer(t, filepath.Join(dir, "finish")); finish.IsError {
+				t.Errorf("finish = %+v, want it accepted", finish)
+			}
+		})
+	}
+}
+
+func TestSkipSubissue_RefusesAndRecordsNothingWhenTheCloseFailsForAnotherReason(t *testing.T) {
+	// Given acme/widgets#7 with open sub-task #8 in a tracker whose move to done fails with a timeout
+	tracker := &refusingTracker{closeErr: errors.New("timeout")}
+	f := memorySkipFixture(t, tracker)
+	dir := t.TempDir()
+
+	// When the agent skips #8 and lists the sub-issues
+	skipSubissueRun(t, f,
+		skipCall(dir, "skip", "skip_subissue", skipArgs(8, "not needed")),
+		skipCall(dir, "list", "list_subissues", "{}"))
+
+	// Then the skip is refused, no entry is stored and #8 is still todo
+	if skip := readToolAnswer(t, filepath.Join(dir, "skip")); !skip.IsError ||
+		!strings.Contains(skip.Content[0].Text, "could not close it: timeout") {
+		t.Errorf("skip_subissue = %+v, want a refusal that #8 could not be closed", skip)
+	}
+	if entries := subissueEntries(t, f); len(entries) != 0 {
+		t.Errorf("subissue entries = %+v, want none", entries)
+	}
+	if list := readToolAnswer(t, filepath.Join(dir, "list")); !strings.Contains(list.Content[0].Text,
+		"#8 [todo] Add the label") {
+		t.Errorf("list_subissues = %q, want #8 [todo]", list.Content[0].Text)
 	}
 }

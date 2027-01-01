@@ -92,6 +92,7 @@ it. The answer is written after the next take may be served, so an answer that s
 gateway takes the engine's board of gateway jobs with too, so the three programs share one key. Every call
 carries the key as `Authorization: Bearer <key>`. The engine compares it in constant time. A missing or wrong key
 answers 401. The engine logs the method, path and remote address of the refused call, never the header or the key.
+A draining runner whose key is refused ends its drain at once rather than waiting for the engine.
 
 ## Protocol version
 
@@ -130,7 +131,8 @@ A refused body touches only its own call: nothing in the engine changes, and oth
 
 | Status | Meaning | The client |
 | --- | --- | --- |
-| 401 | the key is missing or wrong | fails the call |
+| 401 with the error `the runner key is missing or wrong` | the key is missing or wrong | fails the call with an error that `errors.Is` reports as `runner.ErrWrongKey` and `runner.ErrCallRefused`; a draining runner ends its drain on it |
+| any other 401 | not the engine's: a proxy on the way refused the call | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` only; a draining runner goes on trying |
 | 426 | the runner's protocol is too old | fails the call |
 | 400, 413 | the body is refused | fails the call with an error that `errors.Is` reports as `runner.ErrCallRefused` |
 | 409 | the engine refused the job (`factory.ErrJobRefused`), with the reason as `{"error"}` | fails the call with an error that `errors.Is` reports as `factory.ErrJobRefused` |

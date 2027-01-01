@@ -8,7 +8,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +20,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/sqlite"
@@ -223,5 +227,218 @@ func TestThreePrograms_ALabelledJiraTicketBecomesAWorkItemOnlyWhenAListedAccount
 	// And no log line holds the Jira access
 	if strings.Contains(logs.String(), jiraAccess) {
 		t.Errorf("the log holds the Jira access:\n%s", logs.String())
+	}
+}
+
+// workflowJira is a Jira of project ABC whose access is acc-factory's, holding ABC-7, labelled factory:minimal and
+// ready by acc-ann, whose workflow moves it to In Progress by 21 and to Done by 31. It keeps the status categories
+// ABC-7 went through and the comments posted on it.
+type workflowJira struct {
+	mu         sync.Mutex
+	category   string
+	categories []string
+	comments   []map[string]any
+	// done is closed at the first move to Done.
+	done chan struct{}
+}
+
+func (j *workflowJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Header.Get("Authorization") != "Basic "+jiraAccess {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"errorMessages":["not signed in"]}`)
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.category == "" {
+		j.category = "new"
+	}
+	statuses := map[string]map[string]any{
+		"new":           {"name": "To Do", "statusCategory": map[string]any{"key": "new"}},
+		"indeterminate": {"name": "In Progress", "statusCategory": map[string]any{"key": "indeterminate"}},
+		"done":          {"name": "Done", "statusCategory": map[string]any{"key": "done"}},
+	}
+	issue := stubJiraIssue("7", "Add a widget")
+	if fields, ok := issue["fields"].(map[string]any); ok {
+		fields["status"] = statuses[j.category]
+	}
+	var answer any
+	switch r.Method + " " + r.URL.Path {
+	case "GET /rest/api/3/myself":
+		answer = map[string]string{"accountId": "acc-factory"}
+	case "GET /rest/api/3/search/jql":
+		issues := []any{}
+		if strings.HasPrefix(r.URL.Query().Get("jql"), `project = "ABC" AND statusCategory != Done AND labels = "factory:minimal"`) &&
+			j.category != "done" {
+			issues = append(issues, issue)
+		}
+		answer = map[string]any{"issues": issues}
+	case "GET /rest/api/3/issue/ABC-7":
+		answer = issue
+	case "GET /rest/api/3/issue/ABC-7/changelog":
+		answer = map[string]any{"isLast": true, "total": 1, "values": []any{map[string]any{
+			"author": map[string]any{"accountId": "acc-ann"}, "created": "2026-12-01T10:00:00.000+0000",
+			"items": []any{map[string]any{"field": "labels", "fromString": "", "toString": "factory:minimal ready"}},
+		}}}
+	case "GET /rest/api/3/issue/ABC-7/transitions":
+		answer = map[string]any{"transitions": []any{
+			map[string]any{"id": "21", "to": statuses["indeterminate"]}, map[string]any{"id": "31", "to": statuses["done"]},
+		}}
+	case "POST /rest/api/3/issue/ABC-7/transitions":
+		var body struct {
+			Transition struct {
+				ID string `json:"id"`
+			} `json:"transition"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		j.category = map[string]string{"21": "indeterminate", "31": "done"}[body.Transition.ID]
+		if j.category == "done" && !slices.Contains(j.categories, "done") {
+			close(j.done)
+		}
+		j.categories = append(j.categories, j.category)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case "POST /rest/api/3/issue/ABC-7/comment":
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		comment := map[string]any{
+			"id": strconv.Itoa(10100 + len(j.comments)), "author": map[string]any{"accountId": "acc-factory"},
+			"body": body["body"],
+		}
+		j.comments = append(j.comments, comment)
+		w.WriteHeader(http.StatusCreated)
+		answer = comment
+	case "GET /rest/api/3/issue/ABC-7/comment":
+		answer = map[string]any{"startAt": 0, "total": len(j.comments), "comments": j.comments}
+	default:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"errorMessages":["Issue does not exist"]}`)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(answer)
+}
+
+// passed answers the status categories ABC-7 was moved to, in order, and the links of each comment on it.
+func (j *workflowJira) passed() (categories []string, links [][]string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, c := range j.comments {
+		encoded, _ := json.Marshal(c["body"])
+		links = append(links, linkMarks(encoded))
+	}
+	return slices.Clone(j.categories), links
+}
+
+// linkMarks are the hrefs of the link marks in doc, a document in Jira's format.
+func linkMarks(doc []byte) []string {
+	var node struct {
+		Marks []struct {
+			Type  string `json:"type"`
+			Attrs struct {
+				Href string `json:"href"`
+			} `json:"attrs"`
+		} `json:"marks"`
+		Content []json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(doc, &node) != nil {
+		return nil
+	}
+	var hrefs []string
+	for _, m := range node.Marks {
+		if m.Type == "link" {
+			hrefs = append(hrefs, m.Attrs.Href)
+		}
+	}
+	for _, child := range node.Content {
+		hrefs = append(hrefs, linkMarks(child)...)
+	}
+	return hrefs
+}
+
+// jiraOnlyGitHub is a mergingGitHub that lists no issue, so that only Jira's tickets become work items.
+type jiraOnlyGitHub struct{ *mergingGitHub }
+
+func (g jiraOnlyGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widgets/issues" {
+		_, _ = io.WriteString(w, "[]")
+		return
+	}
+	g.mergingGitHub.ServeHTTP(w, r)
+}
+
+func TestThreePrograms_AJiraTicketGoesInProgressGetsItsPRsLinkOnceAndEndsDone(t *testing.T) {
+	// Given the engine alone on a home whose minimal factory builds a ticket and opens its PR at build, then merges it
+	// at merge, polling Jira project ABC for acme/widgets and trusting acc-ann; a gateway holding the access to that
+	// Jira, whose ABC-7 acc-ann labelled, and that may merge acme/widgets in front of a fake GitHub listing no issue
+	// that merges PR #5; a runner reaching only the gateway; and a claude that commits and calls open_pr twice at
+	// build and merge_pr at merge
+	clone := gitClone(t)
+	home := t.TempDir()
+	token := tokenLine.FindString(mustInit(t, "--home", home, "--repo", clone, "--github", "acme/widgets", "--yes"))
+	jiraFake := &workflowJira{done: make(chan struct{})}
+	jiraServer := httptest.NewServer(jiraFake)
+	t.Cleanup(jiraServer.Close)
+	site := jiraServer.URL
+	var stations string
+	rewriteConfig(t, home, func(c *config.Config) {
+		stations = filepath.Join(c.Definition, "factories", "minimal", "stations")
+		c.Jira = &config.Jira{
+			Site: site, TokenEnv: jiraAccessEnv, Projects: []config.JiraProject{{Key: "ABC", Repo: "acme/widgets"}},
+			TrustedAccountIDs: []string{"acc-ann"},
+		}
+	})
+	if err := os.Remove(filepath.Join(stations, "answer.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, stations, "build.md", "---\nstarts_on: { label: ready }\ntools: [Bash, open_pr]\nnext: merge\n---\n"+
+		"Build the widget and open its pull request.\n")
+	writeFile(t, stations, "merge.md", "---\ntools: [merge_pr]\nnext: { to: end, requires: {} }\n---\n"+
+		"Merge the pull request.\n")
+	fakeGitHub := &mergingGitHub{origin: cloneOrigin(config.Repo{Path: clone})}
+	gitHubServer := httptest.NewServer(jiraOnlyGitHub{fakeGitHub})
+	t.Cleanup(gitHubServer.Close)
+	stream, err := filepath.Abs(filepath.Join("..", "..", "internal", "engine", "testdata", "success.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakeClaudeOnPath(t, fakeclaude.Header(t)+`case "$prompt" in
+*"Build the widget and open its pull request."*)
+  echo widget > widget.txt && git add widget.txt &&
+    git -c user.name=test -c user.email=test commit --quiet -m "Add a widget" || exit 7
+  tool open_pr '{}'
+  tool open_pr '{}' ;;
+*) tool merge_pr '{}' ;;
+esac
+finish_ok; cat '`+stream+"'")
+	t.Setenv(jiraAccessEnv, jiraAccess)
+	engine, gw := startEngineAndGateway(t, startOptions{
+		home: home, pollInterval: 10 * time.Millisecond, github: gateway.Tokens{GitHubURL: gitHubServer.URL},
+	}, "may_merge: [acme/widgets]\njira:\n  site: "+site+"\n  token_env: "+jiraAccessEnv+"\n")
+	runnerDir := t.TempDir()
+	placeClone(t, fakeGitHub.origin, runnerDir)
+	startRunner(t, "--dir", runnerDir, "--gateway", gw, "--name", "laptop")
+
+	// When the engine admits ABC-7 as M-1 and runs it until it ends and ABC-7 is done
+	cookie := signInCookie(t, engine, token)
+	select {
+	case <-jiraFake.done:
+	case <-time.After(45 * time.Second):
+		categories, _ := jiraFake.passed()
+		_, unknown := fakeGitHub.recorded()
+		t.Fatalf("ABC-7 went through %v and is not done; M-1 reads %+v; GitHub got unknown requests %v",
+			categories, getDetail(t, engine, cookie), unknown)
+	}
+
+	// Then M-1 is done, ABC-7 went in progress and then done, and it has one comment, linking to PR #5
+	if detail := getDetail(t, engine, cookie); detail.Status != "done" {
+		t.Errorf("M-1 reads %+v, want it done", detail)
+	}
+	categories, links := jiraFake.passed()
+	if diff := cmp.Diff([]string{"indeterminate", "done"}, categories); diff != "" {
+		t.Errorf("ABC-7's status categories (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([][]string{{"https://github.com/acme/widgets/pull/5"}}, links); diff != "" {
+		t.Errorf("links of ABC-7's comments (-want +got):\n%s", diff)
 	}
 }

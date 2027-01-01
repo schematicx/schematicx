@@ -56,8 +56,13 @@ func newRemote(log *slog.Logger, s Server) (*remote, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("server %q: the URL is neither http nor https", s.Name)
 	}
+	// Its own transport: closing a shared one's idle connections can fail another client's request under way.
+	shared, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("server %q: the default HTTP transport is a %T", s.Name, http.DefaultTransport)
+	}
 	r := &remote{
-		name: s.Name, url: u, log: log, client: &http.Client{CheckRedirect: refuseRedirect},
+		name: s.Name, url: u, log: log, client: &http.Client{Transport: shared.Clone(), CheckRedirect: refuseRedirect},
 		closed: make(chan struct{}), renewing: make(chan struct{}, 1),
 	}
 	switch {

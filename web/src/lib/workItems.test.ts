@@ -571,6 +571,18 @@ test("Given a run's planned subissue entry When shown as a chat Then it reads as
   ]);
 });
 
+test("Given a planned subissue entry with a Jira key When shown as a chat Then its line names the key", () => {
+  // Given
+  const entry = { kind: "subissue", action: "planned", number: 13, key: "ABC-13", title: "Add the label", at: "2026-12-03T14:30:00Z" } as const;
+  const run = { ...DETAIL.run, entries: [entry] };
+
+  // When
+  const chat = toAgentChat(WIRE.issue, run, "UTC");
+
+  // Then
+  expect(chat.map((e) => ("text" in e ? e.text : e.kind))).toEqual(["Planned ABC-13 Add the label"]);
+});
+
 test("Given a waiting item When the stream sends a merged event Then the chat gains its line", () => {
   // Given
   const item = toWorkItemDetail(WAITING, "UTC");

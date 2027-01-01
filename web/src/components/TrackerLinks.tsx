@@ -1,5 +1,6 @@
 import type { WorkItemLink } from "../issueTypes";
 import { cleanText, safeIssueUrl } from "../lib/text";
+import { safeTicketUrl } from "../lib/ticket";
 
 function GitHubMark({ size }: { size: number }) {
   return (
@@ -9,25 +10,26 @@ function GitHubMark({ size }: { size: number }) {
   );
 }
 
-// This machine's hosts as URL.hostname writes them, where Jira may be on http; [::ffff:7f00:1] is 127.0.0.1 in IPv6.
-const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/;
+// Jira's and Linear's marks, one colour like the GitHub mark (Simple Icons, CC0).
+const MARKS: Record<string, string> = {
+  jira: "M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z",
+  linear: "M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z",
+};
 
-// Not URL.canParse or URL.parse, which older browsers lack.
-function parseUrl(url: unknown): URL | null {
-  if (typeof url !== "string") return null;
-  try {
-    return new URL(url);
-  } catch {
-    return null;
-  }
+/** A tracker's mark: GitHub, Jira or Linear; none for another tracker. */
+function TrackerMark({ tracker, size = 12 }: { tracker: string; size?: number }) {
+  if (tracker === "github") return <GitHubMark size={size} />;
+  if (!Object.hasOwn(MARKS, tracker)) return null;
+  return (
+    <svg data-testid={`${tracker}-mark`} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d={MARKS[tracker]} />
+    </svg>
+  );
 }
 
 // Links come from the server; only a github.com issue, or another tracker's https (on this machine http) URL, is opened.
 function hrefOf(link: WorkItemLink): string | null {
-  if (link.tracker === "github") return safeIssueUrl(link.url);
-  const url = parseUrl(link.url);
-  if (url === null) return null;
-  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.test(url.hostname)) ? url.href : null;
+  return link.tracker === "github" ? safeIssueUrl(link.url) : safeTicketUrl(link.url);
 }
 
 function labelOf(link: WorkItemLink): string {
@@ -36,7 +38,7 @@ function labelOf(link: WorkItemLink): string {
   return `#${cleanText(number)}`;
 }
 
-/** A work item's external tickets: a GitHub issue as `#<n>` with the GitHub mark, any other tracker's as its key. */
+/** A work item's external tickets: a GitHub issue as `#<n>` with the GitHub mark, a Jira or Linear ticket as its key with its mark, any other tracker's as its key. */
 export function TrackerLinks({ links, className = "tracker-links" }: { links: WorkItemLink[]; className?: string }) {
   if (links.length === 0) return null;
   return (
@@ -45,7 +47,7 @@ export function TrackerLinks({ links, className = "tracker-links" }: { links: Wo
         const href = hrefOf(link);
         const content = (
           <>
-            {link.tracker === "github" && <GitHubMark size={12} />}
+            <TrackerMark tracker={link.tracker} />
             {labelOf(link)}
           </>
         );

@@ -1,6 +1,7 @@
 package jira_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -46,13 +47,12 @@ func TestTracker_PassesTheSharedTrackerTests(t *testing.T) {
 	trackertest.Run(t, func(t *testing.T) trackertest.Harness {
 		tracker, fake, _ := newTracker(t)
 		return trackertest.Harness{
-			Tracker: tracker,
-			Repo:    "ABC",
-			Key:     func(n int) string { return "ABC-" + strconv.Itoa(n) },
-			Unsupported: []trackertest.Operation{
-				trackertest.SetState, trackertest.SetInProgress, trackertest.SubTasks, trackertest.CreateSubTask,
-				trackertest.Blockers, trackertest.AddLabel, trackertest.List, trackertest.Comment,
-			},
+			Tracker:     tracker,
+			Repo:        "ABC",
+			Key:         func(n int) string { return "ABC-" + strconv.Itoa(n) },
+			Unsupported: []trackertest.Operation{trackertest.AddLabel, trackertest.List},
+			Comments:    fake.commented,
+			ForwardOnly: true,
 			Put: func(tk factory.Ticket, startedBy map[string]string) error {
 				var changes []jira.History
 				var labels []string
@@ -277,30 +277,18 @@ func TestTracker_StartedByFailsWhileTheAccessesAccountIsUnknown(t *testing.T) {
 	}
 }
 
-func TestTracker_WritesAndListsAnswerErrUnsupported(t *testing.T) {
+func TestTracker_AddLabelAndListAnswerErrUnsupported(t *testing.T) {
 	tracker, fake, _ := newTracker(t)
 	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
 	tests := []struct {
 		name string
 		call func() error
 	}{
-		{"SetState", func() error {
-			return tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done})
-		}},
-		{"Newest", func() error { _, err := tracker.Newest(t.Context(), "ABC-1"); return err }},
-		{"CreateSubTask", func() error {
-			_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Sub"})
-			return err
-		}},
-		{"LinkSubTask", func() error { return tracker.LinkSubTask(t.Context(), "ABC-1", "ABC-2", nil) }},
-		{"SubTasks", func() error { _, err := tracker.SubTasks(t.Context(), "ABC-1"); return err }},
-		{"Blockers", func() error { _, err := tracker.Blockers(t.Context(), "ABC-1"); return err }},
 		{"AddLabel", func() error { return tracker.AddLabel(t.Context(), "ABC-1", "done") }},
 		{"List", func() error {
 			_, err := tracker.List(t.Context(), "ABC", ticket.ListQuery{States: ticket.AnyState, Limit: 5})
 			return err
 		}},
-		{"Comment", func() error { return tracker.Comment(t.Context(), "ABC-1", "Hello") }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -314,6 +302,39 @@ func TestTracker_WritesAndListsAnswerErrUnsupported(t *testing.T) {
 				t.Errorf("%s = %v, want an error wrapping ticket.ErrUnsupported", tt.name, err)
 			}
 		})
+	}
+}
+
+func TestTracker_OwnCommentFindsTheAccessesCommentHoldingTheLinkOnAnyPage(t *testing.T) {
+	// Given ABC-1 with, before the factory's comment linking to PR 5, one by acc-ann linking to it, one of the
+	// factory's linking to PR 4 and one of the factory's holding PR 5's address within a longer one
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("See [#5]("+link+")"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#4](https://github.com/acme/widgets/pull/4)"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#50]("+link+"0) at "+link+"0"))
+	posted, err := tracker.PostComment(t.Context(), "ABC-1", "Pull request: [acme/widgets#5]("+link+")")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When looking for the factory's comment linking to PR 5, and to PR 6
+	found, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none, err := tracker.OwnComment(t.Context(), "ABC-1", "https://github.com/acme/widgets/pull/6")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Then the one posted is found, on the second page, and none links to PR 6
+	if posted == "" || found != posted {
+		t.Errorf("OwnComment = %q, want the posted comment %q", found, posted)
+	}
+	if none != "" {
+		t.Errorf("OwnComment for PR 6 = %q, want none", none)
 	}
 }
 
@@ -407,5 +428,353 @@ func TestTracker_StartedByAnswersErrMovedOnForATicketThatMovedOrIsDone(t *testin
 				t.Errorf("StartedBy = %v, want an error wrapping ticket.ErrMovedOn", err)
 			}
 		})
+	}
+}
+
+func TestTracker_SetStateMovesAToDoTicketInProgressThenDone(t *testing.T) {
+	// Given ABC-1 in a to-do status, in a workflow offering a move to an in-progress and to a done status
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+
+	// When setting it in progress, then done, reading it after each
+	var states []factory.State
+	for _, change := range []ticket.StateChange{
+		{State: factory.InProgress, Factory: "g", To: "build", Trigger: "factory:g"},
+		{State: factory.Done, Reason: ticket.Completed},
+	} {
+		if err := tracker.SetState(t.Context(), "ABC-1", change); err != nil {
+			t.Fatalf("SetState %s: %v", change.State, err)
+		}
+		got, err := tracker.Read(t.Context(), "ABC-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, got.State)
+	}
+
+	// Then it read in progress, then done, and Jira got the move to in progress, then the one to done
+	if diff := cmp.Diff([]factory.State{factory.InProgress, factory.Done}, states); diff != "" {
+		t.Errorf("states read (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 11", "ABC-1 31"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_SetStateLeavesATicketThatIsFurtherAlong(t *testing.T) {
+	// Given ABC-1 in a done status
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.Done}), nil)
+
+	// When setting it in progress
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
+	// Then it answers nil and Jira got no move
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if moves := fake.moved(); len(moves) != 0 {
+		t.Errorf("moves = %v, want none", moves)
+	}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveWithoutMovingWhenNoTransitionFits(t *testing.T) {
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+	}{
+		{"no transition leads to a done status", []fakeTransition{{id: "11", to: inProgressStatus}}},
+		{"the one to a done status asks for a field", []fakeTransition{
+			{id: "11", to: inProgressStatus}, {id: "31", to: doneStatus, required: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
+			tracker, fake, _ := newTracker(t)
+			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+
+			// When setting it done
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+
+			// Then it answers an error wrapping ticket.ErrNoFittingMove, and Jira got no move
+			if !errors.Is(err, ticket.ErrNoFittingMove) {
+				t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
+			}
+			if moves := fake.moved(); len(moves) != 0 {
+				t.Errorf("moves = %v, want none", moves)
+			}
+		})
+	}
+}
+
+func TestTracker_SetStateChoosesTheStatusNamedDoneOverAnEarlierOneOfItsCategory(t *testing.T) {
+	// Given ABC-1 in a to-do status, whose workflow offers Won't Do before Done, both of category done
+	tracker, fake, _ := newTracker(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	done := jira.StatusCategory{Key: "done"}
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
+		{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
+		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+	}})
+
+	// When setting it done
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+	// Then Jira got the move to Done
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 31"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestTracker_SetStateAsNotPlannedPrefersWontDoThenCancelledThenAnyDoneStatus(t *testing.T) {
+	done := jira.StatusCategory{Key: "done"}
+	tests := []struct {
+		name     string
+		workflow []fakeTransition
+		want     string
+	}{
+		{"Won't Do over Cancelled and Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+			{id: "41", to: jira.Status{Name: "Won't Do", StatusCategory: done}},
+		}, "ABC-1 41"},
+		{"Cancelled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "51", to: jira.Status{Name: "Cancelled", StatusCategory: done}},
+		}, "ABC-1 51"},
+		{"Canceled over Done", []fakeTransition{
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+			{id: "52", to: jira.Status{Name: "Canceled", StatusCategory: done}},
+		}, "ABC-1 52"},
+		{"the first done status when none is named so", []fakeTransition{
+			{id: "11", to: inProgressStatus},
+			{id: "61", to: jira.Status{Name: "Released", StatusCategory: done}},
+			{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+		}, "ABC-1 61"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Given ABC-1 in a to-do status, whose workflow offers tt.workflow from it
+			tracker, fake, _ := newTracker(t)
+			fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+			fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: tt.workflow})
+
+			// When setting it done as not planned
+			err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.NotPlanned})
+			// Then Jira got the move tt.want
+			if err != nil {
+				t.Errorf("SetState = %v, want nil", err)
+			}
+			if diff := cmp.Diff([]string{tt.want}, fake.moved()); diff != "" {
+				t.Errorf("moves (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// refusingMoves is an API whose every transition Jira refuses with a 400.
+type refusingMoves struct{ jira.API }
+
+func (refusingMoves) Transition(_ context.Context, key, _ string) error {
+	return &jira.StatusError{Method: "POST", Path: "/rest/api/3/issue/" + key + "/transitions", Code: 400}
+}
+
+func TestTracker_SetStateAnswersErrNoFittingMoveWhenJiraRefusesTheMoveWith400(t *testing.T) {
+	// Given ABC-1 in a to-do status, in a Jira that refuses each move with a 400
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	tracker := jira.NewTracker(refusingMoves{jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When setting it in progress
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress})
+
+	// Then it answers an error wrapping ticket.ErrNoFittingMove
+	if !errors.Is(err, ticket.ErrNoFittingMove) {
+		t.Errorf("SetState = %v, want an error wrapping ticket.ErrNoFittingMove", err)
+	}
+}
+
+// refusingFirst is an API whose first transition Jira refuses with a 400.
+type refusingFirst struct {
+	jira.API
+	refused bool
+}
+
+func (r *refusingFirst) Transition(ctx context.Context, key, id string) error {
+	if !r.refused {
+		r.refused = true
+		return refusingMoves{}.Transition(ctx, key, id)
+	}
+	return r.API.Transition(ctx, key, id)
+}
+
+func TestTracker_SetStateTakesAnotherFittingMoveWhenJiraRefusesTheUsualOneWith400(t *testing.T) {
+	// Given ABC-1 in a to-do status offering Done, which Jira refuses with a 400, and Released, both of category done
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	done := jira.StatusCategory{Key: "done"}
+	fake.setWorkflow(map[string][]fakeTransition{toDoStatus.Name: {
+		{id: "31", to: jira.Status{Name: "Done", StatusCategory: done}},
+		{id: "41", to: jira.Status{Name: "Released", StatusCategory: done}},
+	}})
+	tracker := jira.NewTracker(&refusingFirst{API: jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When setting it done
+	err := tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.Done, Reason: ticket.Completed})
+	// Then it is moved to Released
+	if err != nil {
+		t.Errorf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{"ABC-1 41"}, fake.moved()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+// firstPageOnly is an API that fails to read any page of comments but the first.
+type firstPageOnly struct{ jira.API }
+
+func (f firstPageOnly) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	if startAt > 0 {
+		return jira.CommentPage{}, errors.New("no later page")
+	}
+	return f.API.Comments(ctx, key, startAt)
+}
+
+func TestTracker_OwnCommentReadsNoPageAfterTheOneHoldingTheLink(t *testing.T) {
+	// Given ABC-1 with the factory's comment linking to PR 5 first of more comments than a page holds
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	want := fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	for range pageSize {
+		fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	}
+	tracker := jira.NewTracker(firstPageOnly{jira.NewClient(site, fakeAuthorization)}, site)
+
+	// When looking for it
+	got, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it is found without reading the second page
+	if err != nil || got != want {
+		t.Errorf("OwnComment = %q, %v; want %q", got, err, want)
+	}
+}
+
+// shrinkingComments is an API whose issue ABC-1 loses its first comment right after the first page of comments is read.
+type shrinkingComments struct {
+	jira.API
+	fake *fakeJira
+}
+
+func (s shrinkingComments) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	page, err := s.API.Comments(ctx, key, startAt)
+	if startAt == 0 {
+		s.fake.deleteFirstComment("ABC-1")
+	}
+	return page, err
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenADeletedCommentMovedItToAReadPlace(t *testing.T) {
+	// Given ABC-1 with a page of alice's comments, then the factory's linking to PR 5 and one more of alice's, whose
+	// first comment is deleted once the first page is read
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	for range pageSize {
+		fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	}
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	tracker := jira.NewTracker(shrinkingComments{jira.NewClient(site, fakeAuthorization), fake}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
+	}
+}
+
+// shortPages is an API whose pages of comments hold at most size comments and that calls read, when set, after each.
+type shortPages struct {
+	jira.API
+	size int
+	read func(startAt int)
+}
+
+func (s shortPages) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	page, err := s.API.Comments(ctx, key, startAt)
+	page.Comments = page.Comments[:min(s.size, len(page.Comments))]
+	if s.read != nil {
+		s.read(startAt)
+	}
+	return page, err
+}
+
+func TestTracker_OwnCommentFindsTheLinkOnALaterPageWhenAPageHoldsOneComment(t *testing.T) {
+	// Given ABC-1 with two of alice's comments and then the factory's linking to PR 5, read one comment a page
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	want := fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 1}, site)
+
+	// When looking for the factory's comment
+	got, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it is found
+	if err != nil || got != want {
+		t.Errorf("OwnComment = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenACommentIsDeletedBetweenPagesOfOneComment(t *testing.T) {
+	// Given ABC-1 with alice's comment, the factory's linking to PR 5 and one more of alice's, read one comment a page,
+	// whose first comment is deleted once the first page was read twice
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Thanks"))
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	fake.putComment("ABC-1", "acc-ann", jira.ADF("Great"))
+	firstPageReads := 0
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 1, read: func(startAt int) {
+		if startAt > 0 {
+			return
+		}
+		if firstPageReads++; firstPageReads == 2 {
+			fake.deleteFirstComment("ABC-1")
+		}
+	}}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
+	}
+}
+
+func TestTracker_OwnCommentDoesNotAnswerNoneWhenJiraReportsCommentsItDoesNotGive(t *testing.T) {
+	// Given ABC-1 with a comment that Jira counts but gives on no page
+	fake, site := newFakeJira(t)
+	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
+	link := "https://github.com/acme/widgets/pull/5"
+	fake.putComment("ABC-1", "factory-account", jira.ADF("Pull request: [#5]("+link+")"))
+	tracker := jira.NewTracker(shortPages{API: jira.NewClient(site, fakeAuthorization), size: 0}, site)
+
+	// When looking for the factory's comment
+	id, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then it answers an error, not that there is none
+	if err == nil {
+		t.Errorf("OwnComment = %q and no error, want an error", id)
 	}
 }

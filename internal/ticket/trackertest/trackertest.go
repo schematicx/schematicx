@@ -30,6 +30,8 @@ type Harness struct {
 	Comments func(key string) []string
 	// Unsupported are the operations the tracker answers ticket.ErrUnsupported to; every other one must work.
 	Unsupported []Operation
+	// ForwardOnly tells that SetState never moves a ticket back, so setting a done ticket to do is not tested.
+	ForwardOnly bool
 }
 
 // Operation is something a tracker may lack.
@@ -164,12 +166,16 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		tk := sample(h, 7, factory.ToDo, "factory:g")
 		put(t, h, tk, nil)
 
-		// When setting it done as completed, then back to to do, reading it after each
+		// When setting it done as completed, then back to to do unless the tracker only moves forward, reading it after
+		// each
+		changes := []ticket.StateChange{{State: factory.Done, Reason: ticket.Completed}}
+		want := []factory.State{factory.Done}
+		if !h.ForwardOnly {
+			changes = append(changes, ticket.StateChange{State: factory.ToDo})
+			want = append(want, factory.ToDo)
+		}
 		var states []factory.State
-		for _, change := range []ticket.StateChange{
-			{State: factory.Done, Reason: ticket.Completed},
-			{State: factory.ToDo},
-		} {
+		for _, change := range changes {
 			err := h.Tracker.SetState(t.Context(), tk.Key, change)
 			if h.lacks(t, SetState, err) {
 				continue
@@ -188,7 +194,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 		}
 
 		// Then it read done, then to do
-		if diff := cmp.Diff([]factory.State{factory.Done, factory.ToDo}, states); diff != "" {
+		if diff := cmp.Diff(want, states); diff != "" {
 			t.Errorf("states read (-want +got):\n%s", diff)
 		}
 	})
@@ -268,7 +274,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 
 		// When creating two sub-tasks of it, the second blocked by the first
 		first, err := h.Tracker.CreateSubTask(t.Context(), parent.Key,
-			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none.\n"})
+			ticket.NewSubTask{Title: "Add the label", Text: "## Why\n\nIt has none."})
 		if h.lacks(t, CreateSubTask, err) {
 			subs, err := h.Tracker.SubTasks(t.Context(), parent.Key)
 			if !h.lacks(t, SubTasks, err) && (err != nil || len(subs) != 0) {
@@ -291,7 +297,7 @@ func Run(t *testing.T, newTracker func(t *testing.T) Harness) {
 			t.Fatal(err)
 		}
 		want := []factory.Ticket{
-			{Key: first.Key, Title: "Add the label", Text: "## Why\n\nIt has none.\n", State: factory.ToDo},
+			{Key: first.Key, Title: "Add the label", Text: "## Why\n\nIt has none.", State: factory.ToDo},
 			{Key: second.Key, Title: "Test the label", Text: "Test it.", State: factory.ToDo},
 		}
 		subTaskFields := cmpopts.IgnoreFields(factory.Ticket{}, "Tracker", "TrackerID", "URL", "Author", "CreatedAt", "Labels")
