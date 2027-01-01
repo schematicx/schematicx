@@ -16,14 +16,21 @@ import (
 )
 
 type activityEventWire struct {
-	At          string `json:"at"`
-	Kind        string `json:"kind"`
-	WorkItem    string `json:"workItem"`
-	Factory     string `json:"factory"`
-	Repo        string `json:"repo"`
-	IssueNumber int    `json:"issueNumber"`
-	Title       string `json:"title"`
-	Text        string `json:"text"`
+	At          string              `json:"at"`
+	Kind        string              `json:"kind"`
+	WorkItem    string              `json:"workItem"`
+	Factory     string              `json:"factory"`
+	Repo        string              `json:"repo"`
+	IssueNumber int                 `json:"issueNumber"`
+	Ticket      *activityTicketWire `json:"ticket"`
+	Title       string              `json:"title"`
+	Text        string              `json:"text"`
+}
+
+type activityTicketWire struct {
+	Tracker string `json:"tracker"`
+	Key     string `json:"key"`
+	URL     string `json:"url"`
 }
 
 type activityResponse struct {
@@ -143,6 +150,50 @@ func TestActivity_AnswersAFailureAndAMoveNewestFirstWithEveryField(t *testing.T)
 	}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("activity (-want +got):\n%s", diff)
+	}
+}
+
+func TestActivity_AnswersAJiraWorkItemsTicketWithoutAnIssueNumber(t *testing.T) {
+	t.Parallel()
+
+	// Given G-1 of gizmo made from Jira's LS-412, whose build run failed two hours ago
+	f := newServer(t)
+	at := start.Add(-24 * time.Hour)
+	insertWorkItem(t, f.store, factory.WorkItem{
+		Factory: "gizmo", Letter: "G", Repo: "acme/widgets",
+		Ticket: &factory.Ticket{
+			Tracker: "jira", Key: "LS-412", URL: "https://example.atlassian.net/browse/LS-412", State: factory.InProgress,
+		},
+		Title: "Work item G", Body: "Do it.", Station: "build", CreatedAt: at,
+	})
+	failActivityRun(t, f, "G", start.Add(-2*time.Hour))
+
+	// When getting the activity
+	code, body := getSignedIn(t, f, "/api/activity")
+
+	// Then the event has the Jira ticket and no issue number
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/activity = %d %s, want 200", code, body)
+	}
+	var got struct {
+		Events []map[string]json.RawMessage `json:"events"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("decode %s: %v", body, err)
+	}
+	if len(got.Events) != 1 {
+		t.Fatalf("events = %s, want one", body)
+	}
+	if n, ok := got.Events[0]["issueNumber"]; ok {
+		t.Errorf("event has issueNumber %s, want none", n)
+	}
+	var ticket activityTicketWire
+	if err := json.Unmarshal(got.Events[0]["ticket"], &ticket); err != nil {
+		t.Fatalf("decode ticket of %s: %v", body, err)
+	}
+	want := activityTicketWire{Tracker: "jira", Key: "LS-412", URL: "https://example.atlassian.net/browse/LS-412"}
+	if diff := cmp.Diff(want, ticket); diff != "" {
+		t.Errorf("ticket (-want +got):\n%s", diff)
 	}
 }
 

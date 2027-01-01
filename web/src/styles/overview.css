@@ -102,7 +102,7 @@
 .tracker-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font: 500 11px var(--mono);
   color: var(--t3);
   text-decoration: none;

@@ -233,6 +233,33 @@ describe("inboxItems", () => {
     expect(items.map((i) => i.workItem.number)).toEqual([2, 9, 3, 1]);
   });
 
+  const issueless = (n: number, since: number) => ticket(n, "failed", { id: `w${n}`, number: undefined, since });
+
+  it.each([
+    ["C-39 without an issue among C-38 and C-40", [ticket(38, "failed", { since: 200 }), issueless(39, 200), ticket(40, "failed", { since: 200 })], ["C-40", "C-39", "C-38"]],
+    ["C-39 and C-135, both without an issue", [issueless(39, 200), issueless(135, 200)], ["C-135", "C-39"]],
+  ])("Given waits with the same since, %s, When derived Then they are in numeric ref order, highest first", (_, workItems, expected) => {
+    // Given
+    const tickets = core(...workItems);
+
+    // When
+    const items = inboxItems(tickets);
+
+    // Then
+    expect(items.map((i) => i.workItem.ref)).toEqual(expected);
+  });
+
+  it("Given C-39 without an issue waiting since later than C-135 When derived Then since decides before the ref", () => {
+    // Given
+    const tickets = core(issueless(135, 100), issueless(39, 300));
+
+    // When
+    const items = inboxItems(tickets);
+
+    // Then
+    expect(items.map((i) => i.workItem.ref)).toEqual(["C-39", "C-135"]);
+  });
+
   it("Given waiting tickets of two factories When derived Then they are sorted together and each item carries its factory", () => {
     // Given
     const tickets = [

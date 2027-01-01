@@ -63,8 +63,9 @@ function subIssuesOf(repo: string, entries: RunEntryWire[]): SubIssueLink[] {
   for (const entry of entries) {
     if (entry.kind !== "subissue") continue;
     // An empty url is no link: the page opens a sub-issue only through safeIssueUrl.
-    const url = issueUrl({ repo, number: entry.number }) ?? "";
-    const link = { number: entry.number, title: entry.title, url, done: SUBISSUE_DONE.has(entry.action) };
+    const url = entry.key !== undefined ? (entry.url ?? "") : (issueUrl({ repo, number: entry.number }) ?? "");
+    const link: SubIssueLink = { number: entry.number, title: entry.title, url, done: SUBISSUE_DONE.has(entry.action) };
+    if (entry.key !== undefined) link.key = entry.key;
     byNumber.set(entry.number, entry.action === "unlinked" ? null : link);
   }
   return [...byNumber.values()].filter((link) => link !== null);

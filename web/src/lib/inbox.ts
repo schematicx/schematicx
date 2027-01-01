@@ -1,7 +1,7 @@
 import type { FactoryWorkItem, StationInfo, WorkItem } from "../issueTypes";
 import { currentAgentLabel, ownAgentName, stationTitle, workItemAgent } from "./agents";
 import { githubWaitTitle } from "./banner";
-import { issueReason } from "./issues";
+import { compareByRef, issueReason } from "./issues";
 import { cleanText } from "./text";
 import { searchKeys } from "./workItemLabel";
 
@@ -65,7 +65,7 @@ export function inboxItems(workItems: FactoryWorkItem[], query = ""): InboxItem[
     .filter(({ workItem }) => waitsForPerson(workItem))
     .map(({ factory, workItem, stations = [] }) => ({ factory, workItem, ...rowOf(workItem, stations) }))
     .filter(matches)
-    .sort((a, b) => b.workItem.since - a.workItem.since || (b.workItem.number ?? 0) - (a.workItem.number ?? 0));
+    .sort((a, b) => b.workItem.since - a.workItem.since || compareByRef(b.workItem, a.workItem));
 }
 
 /** What the person is asked to do about a work item: the Inbox's Asks picker. */

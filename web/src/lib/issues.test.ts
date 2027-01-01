@@ -581,6 +581,75 @@ describe("sortWorkItems", () => {
     // Then
     expect(rows.map((t) => t.number)).toEqual([5, 9, 2, 7]);
   });
+
+  const issueless = (n: number, since = 0): WorkItem => ({ ...ticket(n, "running"), id: `w${n}`, number: undefined, since });
+  const refs = (list: WorkItem[], sort: "waiting" | "recent" | "number") => sortWorkItems(list, sort).map((t) => t.ref);
+
+  it.each([
+    ["waiting", "C-39 without an issue among #38 and #40", [issueless(39), ticket(40, "running"), ticket(38, "running")], ["C-38", "C-39", "C-40"]],
+    ["recent", "C-39 without an issue among #38 and #40", [ticket(38, "running"), issueless(39), ticket(40, "running")], ["C-40", "C-39", "C-38"]],
+    ["waiting", "C-39 and C-135 without an issue", [issueless(135), issueless(39)], ["C-39", "C-135"]],
+    ["recent", "C-39 and C-135 without an issue", [issueless(39), issueless(135)], ["C-135", "C-39"]],
+  ] as const)("Given work items with the same since When sorted by %s with %s Then they are in numeric ref order", (sort, _, list, expected) => {
+    // When
+    const sorted = refs([...list], sort);
+
+    // Then
+    expect(sorted).toEqual(expected);
+  });
+
+  it.each([
+    ["waiting", ["C-135", "C-39"]],
+    ["recent", ["C-39", "C-135"]],
+  ] as const)("Given C-39 entered later than C-135, both without an issue, When sorted by %s Then since decides before the ref (%j)", (sort, expected) => {
+    // Given
+    const list = [issueless(39, 200), issueless(135, 100)];
+
+    // When
+    const sorted = refs(list, sort);
+
+    // Then
+    expect(sorted).toEqual(expected);
+  });
+
+  it.each([
+    ["waiting", ["C-1", "C-2", "C-3"]],
+    ["recent", ["C-3", "C-2", "C-1"]],
+  ] as const)("Given C-1 from #600, C-2 without an issue and C-3 from #500 with the same since When sorted by %s Then every input order gives %j", (sort, expected) => {
+    // Given
+    const a = { ...ticket(600, "running"), ref: "C-1" };
+    const b = issueless(2);
+    const c = { ...ticket(500, "running"), ref: "C-3" };
+    const inputs = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+
+    // When
+    const sorted = inputs.map((list) => refs(list, sort));
+
+    // Then
+    expect(sorted).toEqual(inputs.map(() => expected));
+  });
+
+  it("Given C-1 from #600 and C-3 from #500 When sorted by number Then #600 comes first", () => {
+    // Given
+    const list = [{ ...ticket(500, "running"), ref: "C-3" }, { ...ticket(600, "running"), ref: "C-1" }];
+
+    // When
+    const sorted = refs(list, "number");
+
+    // Then
+    expect(sorted).toEqual(["C-1", "C-3"]);
+  });
+
+  it("Given work items with and without an issue When sorted by number Then those without an issue come last, highest ref first", () => {
+    // Given
+    const list = [issueless(39), ticket(2, "running"), issueless(135), ticket(9, "running")];
+
+    // When
+    const sorted = refs(list, "number");
+
+    // Then
+    expect(sorted).toEqual(["C-9", "C-2", "C-135", "C-39"]);
+  });
 });
 
 describe("queryFromHash", () => {
