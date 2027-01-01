@@ -317,6 +317,20 @@ describe("the Issues section", () => {
     expect(screen.queryByTestId("issues-none")).toBeNull();
   });
 
+  it.each(["youtrack", "constructor"])("Given a work item from ticket YT-7 of an unknown tracker named %s When rendered Then the Issues section lists the ticket", (tracker) => {
+    // Given
+    const url = "https://youtrack.example/issue/YT-7";
+    const t = ticket({ number: undefined, title: "Snap guides", links: [{ tracker, key: "YT-7", url }] });
+
+    // When
+    mount(t);
+
+    // Then
+    const rows = [...document.querySelectorAll(".issues .link-row")];
+    expect(rows.map((r) => [r.querySelector(".link-text")?.textContent, r.getAttribute("href")])).toEqual([["Snap guides YT-7", url]]);
+    expect(screen.queryByTestId("issues-none")).toBeNull();
+  });
+
   it("Given a work item from Jira ticket LS-412 over http on another host When rendered Then its row is not a link", () => {
     // Given
     const t = ticket({ number: undefined, title: "Snap guides", links: [{ tracker: "jira", key: "LS-412", url: "http://jira.example.com/browse/LS-412" }] });

@@ -26,7 +26,7 @@ const NO_ISSUE = "No issue. The factory reports on this page.";
 export function Overview({ workItem, stations, onOpenStation, onMessageStation, timelineExpanded, onExpandTimeline, onRetry }: Props) {
   const [error, setError] = useState("");
   const banner = bannerOf(workItem, stations);
-  // A work item from a Jira or Linear ticket lists the ticket where a GitHub one lists its issue.
+  // A work item from another tracker's ticket lists the ticket where a GitHub one lists its issue.
   const ticket = trackerTicket(workItem.links);
   const finished = workItem.status === "done" || workItem.status === "closed";
 

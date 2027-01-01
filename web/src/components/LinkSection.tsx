@@ -15,7 +15,7 @@ interface LinkRow {
   role?: "parent" | "sub";
   // Only meaningful for the final sub-issue: its vertical tree line stops at the elbow.
   last?: boolean;
-  /** A ticket key to show in place of `#<number>`, for a Jira or Linear ticket (`LS-412`). */
+  /** A ticket key to show in place of `#<number>`, for a ticket of another tracker than GitHub (`LS-412`). */
   label?: string;
   /** A pull request's reviewers; with any, the diff moves under the title and the reviewers end the row. */
   reviews?: PullRequestReview[] | undefined;

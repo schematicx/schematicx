@@ -19,6 +19,7 @@ describe("sourceLine", () => {
   it.each([
     ["jira", "ABC-12", "Jira"],
     ["linear", "ENG-212", "Linear"],
+    ["youtrack", "YT-7", "youtrack"],
   ])("Given a work item from %s ticket %s with no issue number When the line is built Then it reads the key and %s", (tracker, key, name) => {
     // Given
     const ticket = { repo: "acme/web", links: [{ tracker, key, url: null }] };

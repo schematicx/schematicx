@@ -612,6 +612,34 @@ describe("sortWorkItems", () => {
     expect(sorted).toEqual(expected);
   });
 
+  it.each([
+    ["waiting", ["C-1", "C-2", "C-3"]],
+    ["recent", ["C-3", "C-2", "C-1"]],
+  ] as const)("Given C-1 from #600, C-2 without an issue and C-3 from #500 with the same since When sorted by %s Then every input order gives %j", (sort, expected) => {
+    // Given
+    const a = { ...ticket(600, "running"), ref: "C-1" };
+    const b = issueless(2);
+    const c = { ...ticket(500, "running"), ref: "C-3" };
+    const inputs = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+
+    // When
+    const sorted = inputs.map((list) => refs(list, sort));
+
+    // Then
+    expect(sorted).toEqual(inputs.map(() => expected));
+  });
+
+  it("Given C-1 from #600 and C-3 from #500 When sorted by number Then #600 comes first", () => {
+    // Given
+    const list = [{ ...ticket(500, "running"), ref: "C-3" }, { ...ticket(600, "running"), ref: "C-1" }];
+
+    // When
+    const sorted = refs(list, "number");
+
+    // Then
+    expect(sorted).toEqual(["C-1", "C-3"]);
+  });
+
   it("Given work items with and without an issue When sorted by number Then those without an issue come last, highest ref first", () => {
     // Given
     const list = [issueless(39), ticket(2, "running"), issueless(135), ticket(9, "running")];

@@ -33,7 +33,7 @@ export function sourceLine(workItem: Source, stations: Pick<StationInfo, "name" 
   const at = workItem.openedAt;
   const day = typeof at === "number" && Number.isFinite(at) ? openedDay(at) : "";
   const by = (verb: string) => (author !== "" && day !== "" ? [`${verb} by ${author} on ${day}`] : []);
-  // A work item from a Jira or Linear ticket names the ticket as a GitHub one names its issue.
+  // A work item from another tracker's ticket names the ticket as a GitHub one names its issue.
   const ticket = trackerTicket(workItem.links ?? []);
   if (ticket !== undefined) return { key: cleanText(ticket.link.key), parts: [ticket.trackerName, ...by("opened")] };
   if (workItem.repo === "") return { key: entryTitle(workItem, stations), parts: [NO_REPO, ...by("started")] };
