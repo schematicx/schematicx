@@ -154,6 +154,7 @@ func serveRunner(ctx context.Context, drain <-chan struct{}, opts runnerOptions,
 	local := &runner.Local{
 		Jobs: jobs, Work: work, Holder: name, Places: opts.maxAgents, Logger: logger,
 		Relay: &runner.Relay{Engine: gatewayAddress.String(), Dial: opts.dial, Logger: logger}, Drain: drain,
+		KeyEnv: runnerKeyEnv,
 	}
 	if err := local.Run(ctx); errors.Is(err, runner.ErrWrongKey) {
 		fmt.Fprintf(stderr, "the engine at %s refused the runner key in %s: %v\n", gatewayAddress, runnerKeyEnv, err)

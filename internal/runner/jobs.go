@@ -148,9 +148,13 @@ type Local struct {
 	// ReportRetry is how long it waits to send a report again after Jobs failed to take it; zero means
 	// DefaultReportRetry.
 	ReportRetry time.Duration
+	// KeyEnv is the name of the environment variable Local's key came from, named when the engine refuses the key;
+	// "" names none.
+	KeyEnv string
 
-	mu        sync.Mutex
-	announced Announcement
+	mu            sync.Mutex
+	announced     Announcement
+	keyRefusedLog keyRefusedLog
 }
 
 // Run announces Local, then takes and runs jobs until ctx ends, then stops the turns still going and returns once each
@@ -206,7 +210,7 @@ func (l *Local) serve(ctx context.Context, stopAll context.CancelCauseFunc) erro
 	for {
 		jobID, req, ok, err := l.Jobs.TakeJob(takingCtx, l.holder())
 		if err != nil {
-			l.logger().Error("take a job; trying again", "err", err)
+			l.logFailure(err, "take a job; trying again")
 			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return nil
 			}
@@ -291,7 +295,12 @@ func (l *Local) lastAnnounced() Announcement {
 // sent at the next round. An engine ignores one without draining once the session announced itself draining.
 func (l *Local) announceAgain(takingCtx context.Context) {
 	for wait(takingCtx, l.AnnounceEvery, DefaultAnnounceEvery) {
-		if err := l.Jobs.Announce(takingCtx, l.holder(), l.lastAnnounced()); err != nil && takingCtx.Err() == nil {
+		err := l.Jobs.Announce(takingCtx, l.holder(), l.lastAnnounced())
+		switch {
+		case err == nil || takingCtx.Err() != nil:
+		case errors.Is(err, ErrWrongKey):
+			l.keyRefused(err)
+		default:
 			l.logger().Warn("announce the runner again; trying at the next round", "err", err)
 		}
 	}
@@ -353,7 +362,7 @@ func (l *Local) takeActions(ctx, takingCtx context.Context, actions *sync.WaitGr
 	for {
 		jobID, req, ok, err := l.Jobs.TakeAction(takingCtx, l.holder())
 		if err != nil {
-			l.logger().Error("take an action; trying again", "err", err)
+			l.logFailure(err, "take an action; trying again")
 			if !wait(takingCtx, l.TakeRetry, DefaultTakeRetry) {
 				return
 			}
@@ -587,6 +596,8 @@ func (l *Local) extend(ctx context.Context, jobID int64, stop func(), log *slog.
 			log.Error("the job's lease was refused; stopping the turn", "err", err)
 			stop()
 			return
+		case errors.Is(err, ErrWrongKey):
+			l.keyRefused(err)
 		case err != nil:
 			log.Warn("extend the job's lease; trying again", "err", err)
 		case !ok:
