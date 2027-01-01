@@ -264,7 +264,8 @@ ticket, among the comments of the gateway's account, before it is sent again, so
 deleted during that look, it is looked for again at a later try instead of being sent.
 
 Labels stay as people set them, and no sub-task is created: those writes answer `ErrUnsupported`. A Jira ticket may be
-private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
+private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`),
+which the summary prompt names too, telling the agent not to name it again;
 nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
 and stop, so that a retry pushes the new name. An agent that cannot change the repo, such as Codex in its read-only
