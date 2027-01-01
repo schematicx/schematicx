@@ -1,5 +1,6 @@
 import type { StationInfo, WorkItem } from "../issueTypes";
 import { cleanText, NO_REPO } from "./text";
+import { trackerTicket } from "./ticket";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -33,8 +34,8 @@ export function sourceLine(workItem: Source, stations: Pick<StationInfo, "name" 
   const day = typeof at === "number" && Number.isFinite(at) ? openedDay(at) : "";
   const by = (verb: string) => (author !== "" && day !== "" ? [`${verb} by ${author} on ${day}`] : []);
   // A work item from a Jira or Linear ticket names the ticket as a GitHub one names its issue.
-  const ticket = workItem.links?.find((link) => link.tracker === "jira" || link.tracker === "linear");
-  if (ticket !== undefined) return { key: cleanText(ticket.key), parts: [ticket.tracker === "jira" ? "Jira" : "Linear", ...by("opened")] };
+  const ticket = trackerTicket(workItem.links ?? []);
+  if (ticket !== undefined) return { key: cleanText(ticket.link.key), parts: [ticket.trackerName, ...by("opened")] };
   if (workItem.repo === "") return { key: entryTitle(workItem, stations), parts: [NO_REPO, ...by("started")] };
   if (workItem.number === undefined) return { key: entryTitle(workItem, stations), parts: ["Run", ...by("started")] };
   return { key: `${cleanText(workItem.repo)}#${workItem.number}`, parts: ["GitHub", ...by("opened")] };

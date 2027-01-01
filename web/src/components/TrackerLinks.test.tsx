@@ -32,6 +32,29 @@ describe("TrackerLinks", () => {
     expect(container.querySelector('[data-testid="github-mark"]')).toBeNull();
   });
 
+  it.each([
+    ["jira", "LS-412", "https://example.atlassian.net/browse/LS-412"],
+    ["linear", "ENG-212", "https://linear.app/example/issue/ENG-212"],
+  ])("Given a %s link %s When it renders Then it shows the key with the %s mark", (tracker, key, url) => {
+    // When
+    const { container } = render(<TrackerLinks links={[{ tracker, key, url }]} />);
+
+    // Then
+    const link = screen.getByRole("link");
+    expect(link.textContent).toBe(key);
+    expect(link.querySelector(`[data-testid="${tracker}-mark"]`)).not.toBeNull();
+    expect(container.querySelectorAll("svg")).toHaveLength(1);
+  });
+
+  it("Given a youtrack link YT-7 When it renders Then it shows the key with no mark", () => {
+    // When
+    const { container } = render(<TrackerLinks links={[{ tracker: "youtrack", key: "YT-7", url: "https://youtrack.example/issue/YT-7" }]} />);
+
+    // Then
+    expect(screen.getByRole("link").textContent).toBe("YT-7");
+    expect(container.querySelector("svg")).toBeNull();
+  });
+
   it("Given a link without a url When it renders Then it shows the key as plain text, not a link", () => {
     // When
     render(<TrackerLinks links={[{ tracker: "jira", key: "PROJ-12", url: null }]} />);
@@ -81,7 +104,7 @@ describe("TrackerLinks", () => {
     expect(screen.getByRole("link").getAttribute("href")).toBe("http://[::ffff:7f00:1]:8080/browse/PROJ-12");
   });
 
-  it.each(["http://localhost:8080/browse/PROJ-12", "http://127.0.0.2:8080/browse/PROJ-12", "http://[::1]:8080/browse/PROJ-12"])(
+  it.each(["http://localhost:8080/browse/PROJ-12", "http://127.0.0.1/browse/PROJ-12", "http://127.0.0.2:8080/browse/PROJ-12", "http://[::1]:8080/browse/PROJ-12"])(
     "Given a jira link on this machine, %s When it renders Then it shows the key as a link",
     (url) => {
       // When
@@ -92,7 +115,7 @@ describe("TrackerLinks", () => {
     },
   );
 
-  it.each(["http://jira.example/browse/PROJ-12", "http://127.0.0.1.example/browse/PROJ-12", "http://localhost.example/browse/PROJ-12", "http://[::ffff:128.0.0.1]/browse/PROJ-12"])(
+  it.each(["http://example.com/browse/PROJ-12", "http://jira.example/browse/PROJ-12", "http://127.0.0.1.example/browse/PROJ-12", "http://localhost.example/browse/PROJ-12", "http://[::ffff:128.0.0.1]/browse/PROJ-12"])(
     "Given a jira link over http to another machine, %s When it renders Then it shows the key as plain text, not a link",
     (url) => {
       // When

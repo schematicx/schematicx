@@ -2,8 +2,8 @@ import { useState } from "react";
 import { overviewBanner as bannerOf, type BannerAction } from "../lib/banner";
 import type { RetryResult } from "../lib/retry";
 import { cleanText, issueUrl, safeIssueUrl, safePullUrl } from "../lib/text";
+import { safeTicketUrl, trackerTicket } from "../lib/ticket";
 import { LinkSection } from "./LinkSection";
-import { safeTicketUrl, trackerTicket } from "./TrackerLinks";
 import { Timeline } from "./Timeline";
 import type { StationInfo, WorkItem } from "../issueTypes";
 
@@ -84,7 +84,7 @@ export function Overview({ workItem, stations, onOpenStation, onMessageStation, 
           kind="issue"
           rows={[
             ...(ticket !== undefined
-              ? [{ number: 0, label: cleanText(ticket.key), title: workItem.title, url: safeTicketUrl(ticket.url), finished, role: "parent" as const }]
+              ? [{ number: 0, label: cleanText(ticket.link.key), title: workItem.title, url: safeTicketUrl(ticket.link.url), finished, role: "parent" as const }]
               : workItem.number === undefined
                 ? []
                 : [{ number: workItem.number, title: workItem.title, url: issueUrl(workItem), finished, role: "parent" as const }]),
