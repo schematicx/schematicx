@@ -197,7 +197,7 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	}
 	if req.Provider == factory.ProviderCodex {
 		// codex prefers an API key in its environment over the login of `codex login`, which a codex station runs on.
-		env, err := a.env(ctx, req, origin, "OPENAI_API_KEY", "TMPDIR")
+		env, err := a.env(ctx, req, dir, origin, "OPENAI_API_KEY", "TMPDIR")
 		if err != nil {
 			return agentcli.Turn{}, err
 		}
@@ -209,7 +209,7 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	if err != nil {
 		return agentcli.Turn{}, fmt.Errorf("write the MCP config: %w", err)
 	}
-	env, err := a.env(ctx, req, origin, "TMPDIR")
+	env, err := a.env(ctx, req, dir, origin, "TMPDIR")
 	if err != nil {
 		return agentcli.Turn{}, err
 	}
@@ -222,14 +222,14 @@ func (a *Agents) turn(ctx context.Context, program string, req TurnRequest) (age
 	return t, nil
 }
 
-// env is the agent's program's environment without hidden and the hidden variables, with req's key for git's
+// env is the environment of the agent's program in dir, without hidden and the hidden variables, with req's key for git's
 // requests to origin, and with a file of the runner's as git's system settings (systemConfig).
-func (a *Agents) env(ctx context.Context, req TurnRequest, origin string, hidden ...string) ([]string, error) {
+func (a *Agents) env(ctx context.Context, req TurnRequest, dir, origin string, hidden ...string) ([]string, error) {
 	env := agentcli.WithoutEnv(os.Environ(), append(a.alsoHidden(hidden...), a.HiddenEnvs...)...)
 	if req.Authorization != "" {
 		env = worktree.KeyEnv(env, origin, req.Authorization)
 	}
-	config, err := systemConfig(ctx, env, a.Folders.Home, a.logger())
+	config, err := systemConfig(ctx, env, a.Folders.Home, dir, a.logger())
 	if err != nil {
 		return nil, fmt.Errorf("write git's fallback identity: %w", err)
 	}

@@ -164,6 +164,8 @@ linters:
             - io$
             - net/http$
             - crypto/rand$
+            # systemConfig names the agents' git settings file after a hash of the path it includes.
+            - crypto/sha256$
             # The relay serves the agents' MCP and git on a local address and forwards them to the engine's.
             - net$
             - net/url$

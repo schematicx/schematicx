@@ -370,6 +370,7 @@ func TestAgentsStart_CommitsInTheTurnAsTheIdentityGitNamesElseAsSchematicx(t *te
 					t.Fatal(err)
 				}
 				t.Setenv("GIT_CONFIG_SYSTEM", system)
+				t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
 			}
 			for name, value := range tt.env {
 				t.Setenv(name, value)
@@ -437,5 +438,60 @@ func TestAgentsStart_CommitsInARepoMadeInTheTurnAsTheIdentitySetThere(t *testing
 	want := "A Person <person@example.com> A Person <person@example.com>"
 	if got := gitIn(t, repo, []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"}); got != want {
 		t.Errorf("author and committer = %q, want %q", got, want)
+	}
+}
+
+func TestAgentsStart_CommitsAsTheIdentityARelativeSystemPathNamesInEachWorktree(t *testing.T) {
+	// Given a relative path of git's system settings that names another identity in each of two worktrees, and a claude
+	// that commits once both turns have started
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+	t.Setenv("GIT_CONFIG_SYSTEM", "team.gitconfig")
+	agents := newAgents(t)
+	people := map[string]string{"G-1": "First Person", "G-2": "Second Person"}
+	for ref, name := range people {
+		dir := agents.Folders.Path(ref, 0)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		settings := "[user]\n\tname = " + name + "\n\temail = person@example.com\n"
+		if err := os.WriteFile(filepath.Join(dir, "team.gitconfig"), []byte(settings), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, []string{"init", "--quiet"})
+	}
+	started := filepath.Join(t.TempDir(), "started")
+	agents.ClaudeCommand = filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\nuntil [ -e '" + started + "' ]; do sleep 0.01; done\n" +
+		"git commit --quiet --allow-empty -m work || exit 1\ncat <<'EOF'\n" + claudeLines + "EOF\n"
+	if err := os.WriteFile(agents.ClaudeCommand, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// When a turn runs in each worktree at the same time
+	turns := map[string]*runner.Turn{}
+	for i, ref := range []string{"G-1", "G-2"} {
+		turns[ref] = agents.Start(t.Context(), runner.TurnRequest{
+			RunID: int64(7 + i), Ref: ref, Provider: factory.ProviderClaude, Prompt: "Do it.", TimeLimit: time.Minute,
+		})
+	}
+	if err := os.WriteFile(started, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for ref, turn := range turns {
+		for range turn.Events() {
+		}
+		if end := turn.End(); end.StartFailure != "" || end.ExitFailed {
+			t.Fatalf("%s: turn's end = %+v, want it done", ref, end)
+		}
+	}
+
+	// Then each commit's author and committer are the identity its own worktree's file names
+	for ref, name := range people {
+		want := name + " <person@example.com> " + name + " <person@example.com>"
+		got := gitIn(t, agents.Folders.Path(ref, 0), []string{"log", "-1", "--format=%an <%ae> %cn <%ce>"})
+		if got != want {
+			t.Errorf("%s: author and committer = %q, want %q", ref, got, want)
+		}
 	}
 }

@@ -2,7 +2,9 @@ package runner
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,16 +17,18 @@ import (
 )
 
 // systemConfig writes the file in home that an agent's git reads as its system settings, and gives its path:
-// factory.CommitName and factory.CommitEmail, then the system settings git reads under env. Git ranks system settings
-// lowest, so an identity set anywhere else wins, also one a program sets later in a repo of its own; GIT_AUTHOR_NAME and
-// its kin would not. It is not in the run's TMPDIR, which starts empty and which an agent may empty.
-func systemConfig(ctx context.Context, env []string, home string, log *slog.Logger) (string, error) {
-	path := filepath.Join(home, "agents.gitconfig")
-	content := "[user]\n\tname = " + factory.CommitName + "\n\temail = " + factory.CommitEmail + "\n"
-	system := systemConfigPath(ctx, env, home, log)
-	if system == path {
-		return path, nil // started by an agent of this home: including the file in itself would be a loop
+// factory.CommitName and factory.CommitEmail, then the system settings git reads in dir under env. Git ranks system
+// settings lowest, so an identity set anywhere else wins, also one a program sets later in a repo of its own;
+// GIT_AUTHOR_NAME and its kin would not. It is not in the run's TMPDIR, which starts empty and which an agent may empty.
+// Turns whose system settings are in different files get files of their own, as they can run at the same time.
+func systemConfig(ctx context.Context, env []string, home, dir string, log *slog.Logger) (string, error) {
+	system := systemConfigPath(ctx, env, dir, log)
+	if own, _ := filepath.Match("agents-*.gitconfig", filepath.Base(system)); own && filepath.Dir(system) == filepath.Clean(home) {
+		return system, nil // started by an agent of this home, whose file has the fallback already
 	}
+	sum := sha256.Sum256([]byte(system))
+	path := filepath.Join(home, fmt.Sprintf("agents-%x.gitconfig", sum[:8]))
+	content := "[user]\n\tname = " + factory.CommitName + "\n\temail = " + factory.CommitEmail + "\n"
 	if system != "" {
 		content += "[include]\n\tpath = \"" + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(system) + "\"\n"
 	}
@@ -44,13 +48,16 @@ func systemConfig(ctx context.Context, env []string, home string, log *slog.Logg
 	return path, os.Rename(file.Name(), path)
 }
 
-// systemConfigPath is the file git reads its system settings from under env, "" when env tells it to read none or git
-// can't say.
+// systemConfigPath is the file git reads its system settings from in dir, the folder a turn starts in, under env, ""
+// when env tells it to read none or git can't say.
 func systemConfigPath(ctx context.Context, env []string, dir string, log *slog.Logger) string {
 	if gitTrue(envValue(env, "GIT_CONFIG_NOSYSTEM")) {
 		return ""
 	}
 	if path := envValue(env, "GIT_CONFIG_SYSTEM"); path != "" {
+		if !filepath.IsAbs(path) {
+			return filepath.Join(dir, path) // git takes it from the worktree, but an include's path from the including file
+		}
 		return path
 	}
 	// Older versions of git have no `git var GIT_CONFIG_SYSTEM`; an editor that prints its argument works on every version.
