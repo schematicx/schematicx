@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/schematicx/schematicx/internal/engine/fakeclaude"
 	"github.com/schematicx/schematicx/internal/gateway"
+	"github.com/schematicx/schematicx/internal/runner"
 )
 
 // twoTicketHome is an initialised home serving the git clone of acme/widgets, whose fake GitHub admits issues 7 and 8
@@ -302,4 +304,74 @@ func TestRunnerStop_ExitsOneSayingSoOnAFolderWithNoRunner(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "no schematicx runner runs on folder") || stdout != "" {
 		t.Errorf("runner stop = %d, stdout %q, stderr %q; want 1 saying no runner runs there", code, stdout, stderr)
 	}
+}
+
+func TestRunnerStop_EndsTheDrainOfARunnerWhoseKeyTheEngineRefuses(t *testing.T) {
+	// Given a runner with no agent, started as runner start is, at a gateway that takes its first announcement and then
+	// refuses its key on every call
+	t.Setenv(runnerKeyEnv, "the-old-key")
+	var announced atomic.Bool
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if r.URL.Path == runner.ProtocolPath+"announce" && announced.CompareAndSwap(false, true) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"the runner key is missing or wrong"}`)
+	}))
+	t.Cleanup(gw.Close)
+	caught := make(chan os.Signal, 8)
+	signal.Notify(caught, os.Interrupt, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(caught) })
+	dir := t.TempDir()
+	opts, ok := parseRunnerStart([]string{"--dir", dir, "--gateway", gw.URL, "--name", "laptop"}, io.Discard)
+	if !ok {
+		t.Fatal("runner start's flags did not parse")
+	}
+	exited := make(chan runnerResult, 1)
+	go func() {
+		var errOut bytes.Buffer
+		code := runnerStart(opts, &errOut, slog.New(slog.NewTextHandler(&syncBuffer{}, nil)))
+		exited <- runnerResult{code: code, stderr: errOut.String()}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); !announced.Load(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the runner did not announce itself")
+		}
+	}
+
+	// When runner stop is run on its folder
+	stopped := make(chan [3]string, 1)
+	go func() {
+		code, stdout, stderr := runCommand("runner", "stop", "--dir", dir)
+		stopped <- [3]string{strconv.Itoa(code), stdout, stderr}
+	}()
+
+	// Then runner start exits 1 within 10 s naming the key's variable, runner stop exits 0 saying it stopped, and the
+	// folder's lock can be taken again
+	select {
+	case result := <-exited:
+		if result.code != 1 || !strings.Contains(result.stderr, runnerKeyEnv) {
+			t.Errorf("runner start = %d, stderr %q; want 1 naming %s", result.code, result.stderr, runnerKeyEnv)
+		}
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		<-exited
+		t.Fatal("runner start did not exit within 10 s of runner stop")
+	}
+	select {
+	case got := <-stopped:
+		if got[0] != "0" || !strings.Contains(got[1], "stopped") {
+			t.Errorf("runner stop = %s, stdout %q, stderr %q; want 0 saying the runner stopped", got[0], got[1], got[2])
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("runner stop did not return after the runner exited")
+	}
+	unlock, err := lockFolder(runnerLockPath(dir), "busy")
+	if err != nil {
+		t.Fatalf("lock the runner's folder again: %v", err)
+	}
+	unlock()
 }

@@ -2,9 +2,14 @@ package runner_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -328,4 +333,180 @@ func TestLocal_DrainWhileTheEngineHoldsTheAnswerToTheFirstAnnouncementAnnouncesT
 	if !jobs.isDraining() {
 		t.Error("the engine's last announcement of the runner is not draining; want draining")
 	}
+}
+
+// keyRefusingJobs is drainingJobs at an engine that refuses the runner's key once it announces itself draining.
+type keyRefusingJobs struct {
+	*drainingJobs
+	noJob bool
+}
+
+func (k *keyRefusingJobs) Announce(ctx context.Context, holder string, a runner.Announcement) error {
+	if a.Draining {
+		return fmt.Errorf("announce %s: %w: %w: announce answered 401: the runner key is missing or wrong", holder,
+			runner.ErrCallRefused, runner.ErrWrongKey)
+	}
+	return k.drainingJobs.Announce(ctx, holder, a)
+}
+
+func (k *keyRefusingJobs) TakeJob(ctx context.Context, holder string) (int64, runner.TurnRequest, bool, error) {
+	if k.noJob {
+		k.mu.Lock()
+		k.takes++
+		k.mu.Unlock()
+		<-ctx.Done()
+		return 0, runner.TurnRequest{}, false, nil
+	}
+	return k.drainingJobs.TakeJob(ctx, holder)
+}
+
+func TestLocal_DrainWithNoTurnEndsWhenTheEngineRefusesTheKey(t *testing.T) {
+	// Given a local runner taking jobs and running no turn, at an engine that refuses its key once it announces itself
+	// draining
+	jobs := &keyRefusingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{}), noJob: true}
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	waitUntil(t, "the runner taking jobs", jobs.taking)
+
+	// When it drains
+	close(drain)
+
+	// Then Run returns an error of the refused key
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+}
+
+func TestLocal_DrainStopsTheRunningTurnWhenTheEngineRefusesTheKey(t *testing.T) {
+	// Given a local runner whose job of G-1's run 1 has a claude that says one and then waits until it is ended, at an
+	// engine that refuses its key once it announces itself draining
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	work := claudeRunning(t, "echo $$ > '"+pidFile+"'\ncat <<'EOF'\n"+claudeSaying("one")+
+		"EOF\nwhile true; do sleep 0.01; done\n")
+	jobs := &keyRefusingJobs{
+		drainingJobs: newDrainingJobs(runner.TurnRequest{RunID: 1, Ref: "G-1", Provider: "claude", Prompt: "Go."}),
+	}
+	drain := make(chan struct{})
+	local := &runner.Local{
+		Jobs: jobs, Work: work, Drain: drain, DrainPoll: 5 * time.Millisecond,
+		ShutdownReportLimit: 100 * time.Millisecond,
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	waitUntil(t, "claude saying one", func() bool {
+		jobs.mu.Lock()
+		defer jobs.mu.Unlock()
+		return len(jobs.texts) == 1
+	})
+
+	// When it drains
+	close(drain)
+
+	// Then Run returns an error of the refused key, and the turn's program has ended
+	select {
+	case err := <-returned:
+		if !errors.Is(err, runner.ErrWrongKey) {
+			t.Errorf("Run: %v, want runner.ErrWrongKey", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after the engine refused the key")
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the turn's program ending", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
+}
+
+// awayWhileDrainingJobs is drainingJobs at an engine that is away while the runner drains, until answer is called: each draining
+// announcement until then fails as a call whose time ran out.
+type awayWhileDrainingJobs struct {
+	*drainingJobs
+	answering bool
+	failed    int
+}
+
+func (a *awayWhileDrainingJobs) Announce(ctx context.Context, holder string, an runner.Announcement) error {
+	a.mu.Lock()
+	if an.Draining && !a.answering {
+		a.failed++
+		a.mu.Unlock()
+		return fmt.Errorf("announce %s: %w", holder, context.DeadlineExceeded)
+	}
+	a.mu.Unlock()
+	return a.drainingJobs.Announce(ctx, holder, an)
+}
+
+func (a *awayWhileDrainingJobs) TakeJob(ctx context.Context, _ string) (int64, runner.TurnRequest, bool, error) {
+	a.mu.Lock()
+	a.takes++
+	a.mu.Unlock()
+	<-ctx.Done()
+	return 0, runner.TurnRequest{}, false, nil
+}
+
+func (a *awayWhileDrainingJobs) failures() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.failed
+}
+
+func (a *awayWhileDrainingJobs) answer() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.answering = true
+}
+
+func TestLocal_DrainKeepsTryingWhileTheEngineIsAway(t *testing.T) {
+	// Given a local runner taking jobs and running no turn, with no place held, at an engine that is away once it drains
+	jobs := &awayWhileDrainingJobs{drainingJobs: newDrainingJobs(runner.TurnRequest{})}
+	jobs.setHeld(0)
+	drain := make(chan struct{})
+	local := &runner.Local{Jobs: jobs, Work: pausingClaude(t), Drain: drain, DrainPoll: 5 * time.Millisecond}
+	returned := make(chan error, 1)
+	go func() { returned <- local.Run(t.Context()) }()
+	waitUntil(t, "the runner taking jobs", jobs.taking)
+
+	// When it drains, and the engine answers only after three draining announcements failed
+	close(drain)
+	waitUntil(t, "three failed draining announcements", func() bool { return jobs.failures() >= 3 })
+	select {
+	case err := <-returned:
+		t.Fatalf("Run returned %v while the engine was away", err)
+	default:
+	}
+	jobs.answer()
+
+	// Then Run returns without error once the engine took the draining announcement
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return once the engine answered")
+	}
+	if !jobs.isDraining() {
+		t.Error("the engine's last announcement of the runner is not draining; want draining")
+	}
+}
+
+func (d *drainingJobs) taking() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.takes > 0
 }

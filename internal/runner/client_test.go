@@ -635,3 +635,67 @@ func TestClient_TakesTheJobAnsweredAsItsContextEnds(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestClient_TellsARefusalOfItsKeyFromOtherRefusals(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		status             int
+		wantRefused, wrong bool
+	}{
+		{http.StatusUnauthorized, true, true},
+		{http.StatusForbidden, true, false},
+		{http.StatusBadRequest, true, false},
+	}
+	for _, c := range cases {
+		t.Run(strconv.Itoa(c.status), func(t *testing.T) {
+			t.Parallel()
+
+			// Given an engine's side that answers every call with the status
+			var tries atomic.Int32
+			client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+				tries.Add(1)
+				w.WriteHeader(c.status)
+				writeJSON(t, w, runner.ProtocolError{Error: "the runner key is missing or wrong"})
+			})
+
+			// When announcing
+			err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 1})
+
+			// Then the error is a refusal, one of the key only for 401, after one try
+			if got := errors.Is(err, runner.ErrCallRefused); got != c.wantRefused {
+				t.Errorf("errors.Is(%v, ErrCallRefused) = %v, want %v", err, got, c.wantRefused)
+			}
+			if got := errors.Is(err, runner.ErrWrongKey); got != c.wrong {
+				t.Errorf("errors.Is(%v, ErrWrongKey) = %v, want %v", err, got, c.wrong)
+			}
+			if got := tries.Load(); got != 1 {
+				t.Errorf("tries = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestClient_SendsACallAgainAfterA5xxAnswerWithoutCallingItARefusal(t *testing.T) {
+	t.Parallel()
+
+	// Given an engine's side that answers 503 twice, then takes the call
+	var tries atomic.Int32
+	client := serveRunnerCalls(t, "k", func(w http.ResponseWriter, _ *http.Request) {
+		if tries.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// When announcing
+	err := client.Announce(t.Context(), "r1", runner.Announcement{Places: 1})
+
+	// Then the announcement was taken on the third try
+	if got := tries.Load(); got != 3 {
+		t.Errorf("tries = %d, want 3", got)
+	}
+	if err != nil {
+		t.Errorf("Announce: %v", err)
+	}
+}
