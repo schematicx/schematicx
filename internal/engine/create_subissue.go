@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/schematicx/schematicx/internal/commandoutput"
 	"github.com/schematicx/schematicx/internal/factory"
@@ -29,6 +30,13 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	if !ok {
 		return refusal, nil
 	}
+	if isJiraKey(s.run.TicketKey) && utf8.RuneCountInString(in.Title) > maxJiraTitle {
+		return refused(fmt.Sprintf("title is at most %d characters for a Jira sub-task.", maxJiraTitle)), nil
+	}
+	attempt, mayExist, err := s.engine.Store.SubissueAttempt(ctx, s.run.ID, in.Title)
+	if err != nil {
+		return ToolResult{}, err
+	}
 	// The tracker may have made a link it answered with an error, which left the issue recorded as unlinked.
 	unlinked, err := s.unlinkedSubissue(ctx, in.Title)
 	if err != nil {
@@ -37,7 +45,10 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 	sameTitle := func(sub factory.Ticket) bool {
 		return s.inTicketRepo(sub.Key) && strings.TrimSpace(sub.Title) == in.Title
 	}
-	if i := slices.IndexFunc(subs, sameTitle); i >= 0 {
+	i := slices.IndexFunc(subs, sameTitle)
+	// Jira makes a sub-task by creating it, so one whose answer was lost is listed here before its blockers are linked.
+	unfinished := i >= 0 && mayExist && isJiraKey(subs[i].Key)
+	if i >= 0 && !unfinished {
 		existing := subs[i]
 		if j := slices.IndexFunc(subs, func(sub factory.Ticket) bool {
 			return sameTitle(sub) && keyNumber(sub.Key) == unlinked
@@ -64,12 +75,13 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 		}
 		blockers = append(blockers, blocker.Key)
 	}
-	if unlinked != 0 {
-		return s.linkSubissue(ctx, tracker, unlinked, in.Title, blockers)
-	}
-	attempt, mayExist, err := s.engine.Store.SubissueAttempt(ctx, s.run.ID, in.Title)
-	if err != nil {
-		return ToolResult{}, err
+	switch {
+	case unfinished:
+		sub := subs[i]
+		sub.Title = in.Title
+		return s.linkSubissue(ctx, tracker, sub, blockers)
+	case unlinked != 0:
+		return s.linkSubissue(ctx, tracker, factory.Ticket{Key: s.keyInTicketScope(unlinked), Title: in.Title}, blockers)
 	}
 	if !mayExist {
 		newest, err := tracker.Newest(ctx, s.run.TicketKey)
@@ -104,6 +116,11 @@ func callCreateSubissue(ctx context.Context, s ToolSet, args json.RawMessage) (T
 			return ToolResult{}, err
 		}
 		return refused("This work item's tracker cannot create sub-tasks; build the work without them."), nil
+	case errors.Is(err, ticket.ErrNoSubTasks):
+		if err := s.recordNoSubTasks(ctx); err != nil {
+			return ToolResult{}, err
+		}
+		return refused("create_subissue could not create the issue: " + oneLine(err) + "; build the work without sub-issues."), nil
 	case errors.Is(err, ticket.ErrTicketClosed):
 		if err := s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, in.Title); err != nil {
 			return ToolResult{}, err
@@ -173,31 +190,38 @@ func (s ToolSet) unlinkedSubissue(ctx context.Context, title string) (int, error
 	return number, nil
 }
 
-// linkSubissue makes issue number, created earlier for the task titled title, a sub-issue of the work item's issue
-// blocked by blockers and answers it as a new task, so filing the task again does not create a second issue. An issue
-// closed since is neither linked nor replaced: its entry stays unlinked, so filing the task again says so again.
-func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, number int, title string, blockers []string,
+// linkSubissue makes sub, created earlier for the task with its title, a sub-issue of the work item's issue blocked by
+// blockers and answers it as a new task, so filing the task again does not create a second issue. An issue closed since
+// is neither linked nor replaced: its entry stays unlinked, so filing the task again says so again. Once sub is linked
+// or found closed, no attempt to create it is kept.
+func (s ToolSet) linkSubissue(ctx context.Context, tracker TicketTracker, sub factory.Ticket, blockers []string,
 ) (ToolResult, error) {
 	parent := s.run.TicketKey
-	key := s.keyInTicketScope(number)
-	name := s.subTaskName(key)
-	err := tracker.LinkSubTask(ctx, parent, key, blockers)
+	title := sub.Title
+	name := s.subTaskName(sub.Key)
+	planned := func() error {
+		if err := s.recordSubissue(ctx, factory.SubissuePlanned, sub); err != nil {
+			return err
+		}
+		return s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, title)
+	}
+	err := tracker.LinkSubTask(ctx, parent, sub.Key, blockers)
 	var blockerErr *ticket.BlockerError
 	if errors.As(err, &blockerErr) {
-		if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: key, Title: title}); err != nil {
+		if err := planned(); err != nil {
 			return ToolResult{}, err
 		}
 		return refused(fmt.Sprintf("Created sub-issue %s: %s, but %s", name, title, s.blockerProblemOf(blockerErr))), nil
 	}
 	if errors.Is(err, ticket.ErrTicketClosed) {
-		return closedSubissue(name, title), nil
+		return closedSubissue(name, title), s.engine.Store.DeleteSubissueAttempt(ctx, s.run.ID, title)
 	}
 	if err != nil {
 		return refused(fmt.Sprintf("create_subissue could not make %s, created earlier for this task, a sub-issue "+
 			"of %s: %s. Stop the run and name %[1]s and the tracker's reason, so a person can link or close it.",
 			name, s.subTaskName(parent), oneLine(err))), nil
 	}
-	if err := s.recordSubissue(ctx, factory.SubissuePlanned, factory.Ticket{Key: key, Title: title}); err != nil {
+	if err := planned(); err != nil {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: fmt.Sprintf("Created sub-issue %s: %s", name, title)}, nil

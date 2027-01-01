@@ -55,7 +55,8 @@ function subissueLine(payload: Record<string, unknown>): string | null {
   if (number === undefined || state === null) return null;
   const title = cleanText(str(payload['title']) ?? "");
   const reason = cleanText(str(payload['reason']) ?? "");
-  const named = title ? `#${number} · ${title}` : `#${number}`;
+  const name = cleanText(str(payload['key']) ?? "") || `#${number}`;
+  const named = title ? `${name} · ${title}` : name;
   switch (state) {
     case "planned":
       return `Planned ${named}`;
@@ -64,9 +65,9 @@ function subissueLine(payload: Record<string, unknown>): string | null {
     case "merged":
       return `Merged ${named}`;
     case "failed":
-      return reason ? `#${number} failed: ${reason}` : `#${number} failed`;
+      return reason ? `${name} failed: ${reason}` : `${name} failed`;
     case "skipped":
-      return reason ? `Skipped #${number}: ${reason}` : `Skipped #${number}`;
+      return reason ? `Skipped ${name}: ${reason}` : `Skipped ${name}`;
     case "unlinked":
       return `Created ${named} without a parent link`;
     default:

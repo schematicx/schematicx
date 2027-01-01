@@ -10,8 +10,8 @@ import (
 	"github.com/schematicx/schematicx/internal/workitem"
 )
 
-// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done, as not planned when a
-// run of w recorded the sub-task skipped and else as completed, when w moves to End and its PR, stored with run runID,
+// closeOutOnEnd sets w's ticket done as completed, and its open sub-tasks in its own repo done, as not planned when the
+// latest entry w's runs recorded of the sub-task is a skip and else as completed, when w moves to End and its PR, stored with run runID,
 // is merged, whether the factory or a person merged it and whichever station w ends from. In a factory without a merge
 // station it does so only for a Jira ticket, since a GitHub issue is
 // closed by its PR's body. Like the moves, the tracker only mirrors the store, so a failing call is logged; a Jira

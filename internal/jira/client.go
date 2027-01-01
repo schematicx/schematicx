@@ -87,9 +87,11 @@ type Fields struct {
 	// Created is when the issue was created, as Jira writes it (2026-12-01T10:00:00.000+0000).
 	Created string `json:"created"`
 	// Parent is the issue a sub-task belongs to, nil for an issue that is none.
-	Parent    *LinkedIssue `json:"parent,omitempty"`
-	IssueType *IssueType   `json:"issuetype,omitempty"`
-	Project   *Project     `json:"project,omitempty"`
+	Parent *LinkedIssue `json:"parent,omitempty"`
+	// Subtasks are the issue's own sub-tasks, without an epic's other children; only GetIssue asks for them.
+	Subtasks  []LinkedIssue `json:"subtasks,omitempty"`
+	IssueType *IssueType    `json:"issuetype,omitempty"`
+	Project   *Project      `json:"project,omitempty"`
 	// IssueLinks are the issue's links to other issues, each naming the other one.
 	IssueLinks []IssueLink `json:"issuelinks,omitempty"`
 }
@@ -204,7 +206,7 @@ func (c *Client) Search(ctx context.Context, jql string) ([]Issue, error) {
 // GetIssue returns the issue with key (ABC-12) as Jira has it now.
 func (c *Client) GetIssue(ctx context.Context, key string) (Issue, error) {
 	var issue Issue
-	query := url.Values{"fields": {issueFields}}
+	query := url.Values{"fields": {issueFields + ",subtasks"}}
 	if err := c.get(ctx, "/rest/api/3/issue/"+url.PathEscape(key), query, &issue); err != nil {
 		return Issue{}, fmt.Errorf("read Jira issue %s: %w", key, err)
 	}
@@ -375,9 +377,10 @@ func (c *Client) CreateJiraIssue(ctx context.Context, in NewIssue) (Issue, error
 
 // AddBlockLink links the issue with key blocker (ABC-12) to the one with key blocked as blocking it.
 func (c *Client) AddBlockLink(ctx context.Context, blocker, blocked string) error {
+	// Despite the names, inwardIssue is the blocker, as in a read: github.com/atlassian/atlassian-mcp-server/issues/112.
 	body := map[string]any{
-		"type": map[string]string{"name": BlocksLink}, "outwardIssue": map[string]string{"key": blocker},
-		"inwardIssue": map[string]string{"key": blocked},
+		"type": map[string]string{"name": BlocksLink}, "inwardIssue": map[string]string{"key": blocker},
+		"outwardIssue": map[string]string{"key": blocked},
 	}
 	if err := c.post(ctx, "/rest/api/3/issueLink", body, nil); err != nil {
 		return fmt.Errorf("mark Jira issue %s blocked by %s: %w", blocked, blocker, err)

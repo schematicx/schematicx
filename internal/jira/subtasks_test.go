@@ -93,7 +93,7 @@ func TestClient_IssueTypesReadsEveryPage(t *testing.T) {
 	}
 }
 
-func TestClient_AddBlockLinkLinksTheBlockerAsOutwardAndTheBlockedAsInward(t *testing.T) {
+func TestClient_AddBlockLinkLinksTheBlockerAsInwardAndTheBlockedAsOutward(t *testing.T) {
 	// Given a Jira holding ABC-1 and ABC-2
 	fake, address := newFakeJira(t)
 	fake.put(wireIssue(t, factory.Ticket{Key: "ABC-1", State: factory.ToDo}), nil)
@@ -194,13 +194,9 @@ func TestTracker_CreateSubTaskAnswersErrMayExistWhenALostAnswersSubTaskIsNotShow
 func TestTracker_CreateSubTaskWithMayExistFindsTheSubTaskOfTheEarlierCallWithoutCreatingAnother(t *testing.T) {
 	// Given a sub-task created with attempt ATTEMPT1 whose answer was lost and not shown then
 	fake, tracker := subTaskSite(t)
-	newest, err := tracker.Newest(t.Context(), "ABC-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	in := ticket.NewSubTask{Title: "Add the label", Text: "Add it.", Attempt: "ATTEMPT1", After: newest}
+	in := ticket.NewSubTask{Title: "Add the label", Text: "Add it.", Attempt: "ATTEMPT1"}
 	fake.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
-	hidden := &hidingSearch{API: fake}
+	hidden := hidingSubTasks{fake}
 	if _, err := jira.NewTracker(hidden, site).CreateSubTask(t.Context(), "ABC-1", in); !errors.Is(err, ticket.ErrMayExist) {
 		t.Fatalf("first CreateSubTask = %v, want ticket.ErrMayExist", err)
 	}
@@ -218,10 +214,14 @@ func TestTracker_CreateSubTaskWithMayExistFindsTheSubTaskOfTheEarlierCallWithout
 	}
 }
 
-// hidingSearch is a Jira whose searches show no issue yet.
-type hidingSearch struct{ *jiratest.API }
+// hidingSubTasks is a Jira whose issues name no sub-task yet.
+type hidingSubTasks struct{ *jiratest.API }
 
-func (hidingSearch) Search(_ context.Context, _ string) ([]jira.Issue, error) { return nil, nil }
+func (h hidingSubTasks) GetIssue(ctx context.Context, key string) (jira.Issue, error) {
+	issue, err := h.API.GetIssue(ctx, key)
+	issue.Fields.Subtasks = nil
+	return issue, err
+}
 
 func TestTracker_CreateSubTaskPassesByAMarkedSubTaskAnotherAccountCreated(t *testing.T) {
 	// Given a lost create and a sub-task by another account carrying the same attempt's marker
@@ -267,8 +267,8 @@ func TestTracker_CreateSubTaskRefusesAProjectWithoutASubTaskTypeSayingSo(t *test
 	// When creating a sub-task of ABC-1
 	_, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "Add the label", Text: "Add it."})
 
-	// Then the error says the project has no sub-task type, and nothing is created
-	if err == nil || !strings.Contains(err.Error(), "no sub-task issue type") || errors.Is(err, ticket.ErrUnsupported) {
+	// Then the error says the project has no sub-task type, wrapping ticket.ErrNoSubTasks, and nothing is created
+	if err == nil || !strings.Contains(err.Error(), "no sub-task issue type") || !errors.Is(err, ticket.ErrNoSubTasks) {
 		t.Errorf("CreateSubTask = %v, want an error saying ABC has no sub-task issue type", err)
 	}
 	if got := len(fake.Issues()); got != 1 {
@@ -286,8 +286,8 @@ func TestTracker_CreateSubTaskRefusesAParentThatIsItselfASubTaskSayingSo(t *test
 	// When creating a sub-task of ABC-2
 	_, err := tracker.CreateSubTask(t.Context(), "ABC-2", ticket.NewSubTask{Title: "Sub of sub"})
 
-	// Then the error says ABC-2 is itself a sub-task, and nothing is created
-	if err == nil || !strings.Contains(err.Error(), "ABC-2 is itself a sub-task") || errors.Is(err, ticket.ErrUnsupported) {
+	// Then the error says ABC-2 is itself a sub-task, wrapping ticket.ErrNoSubTasks, and nothing is created
+	if err == nil || !strings.Contains(err.Error(), "ABC-2 is itself a sub-task") || !errors.Is(err, ticket.ErrNoSubTasks) {
 		t.Errorf("CreateSubTask = %v, want an error saying ABC-2 is itself a sub-task", err)
 	}
 	if got := len(fake.Issues()); got != 2 {
@@ -378,19 +378,79 @@ func TestTracker_LinkSubTaskAnswersErrTicketClosedForADoneSubTask(t *testing.T) 
 	}
 }
 
-func TestTracker_NewestAnswersTheNewestIssueOfTheParentsProject(t *testing.T) {
-	// Given ABC-1 and a newer ABC-2
-	_, tracker := subTaskSite(t)
-	if _, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "A"}); err != nil {
-		t.Fatal(err)
-	}
+func TestTracker_NewestAnswersNoBoundWithoutReadingTheProject(t *testing.T) {
+	// Given a Jira whose searches fail
+	fake, _ := subTaskSite(t)
+	tracker := jira.NewTracker(failingSearch{fake}, site)
 
 	// When reading the newest beside ABC-1
 	newest, err := tracker.Newest(t.Context(), "ABC-1")
 
-	// Then it is ABC-2
-	if err != nil || newest != "ABC-2" {
-		t.Errorf("Newest = %q, %v; want ABC-2", newest, err)
+	// Then it is "", read without a search
+	if err != nil || newest != "" {
+		t.Errorf("Newest = %q, %v; want none", newest, err)
+	}
+}
+
+// failingSearch is a Jira whose every search fails.
+type failingSearch struct{ *jiratest.API }
+
+func (failingSearch) Search(context.Context, string) ([]jira.Issue, error) {
+	return nil, errors.New("search is down")
+}
+
+func TestTracker_SubTasksListsASubTaskJirasSearchDoesNotShowYet(t *testing.T) {
+	// Given a sub-task ABC-2 of ABC-1 in a Jira whose searches show nothing yet
+	fake, _ := subTaskSite(t)
+	tracker := jira.NewTracker(hidingSearch{fake}, site)
+	if _, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When listing the sub-tasks of ABC-1
+	subs, err := tracker.SubTasks(t.Context(), "ABC-1")
+
+	// Then ABC-2 is listed
+	if err != nil || len(subs) != 1 || subs[0].Key != "ABC-2" {
+		t.Errorf("SubTasks = %+v, %v; want ABC-2", subs, err)
+	}
+}
+
+// hidingSearch is a Jira whose searches show no issue yet.
+type hidingSearch struct{ *jiratest.API }
+
+func (hidingSearch) Search(context.Context, string) ([]jira.Issue, error) { return nil, nil }
+
+func TestTracker_SubTasksLeavesOutAnEpicsStories(t *testing.T) {
+	// Given the epic ABC-1 with the story ABC-2 and the sub-task ABC-3
+	fake, tracker := subTaskSite(t)
+	fake.Put("ABC-2", "acc-ann")
+	fake.MakeChildOf("ABC-2", "ABC-1")
+	if _, err := tracker.CreateSubTask(t.Context(), "ABC-1", ticket.NewSubTask{Title: "A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// When listing the sub-tasks of ABC-1
+	subs, err := tracker.SubTasks(t.Context(), "ABC-1")
+
+	// Then only ABC-3 is listed
+	if err != nil || len(subs) != 1 || subs[0].Key != "ABC-3" {
+		t.Errorf("SubTasks = %+v, %v; want only ABC-3", subs, err)
+	}
+}
+
+func TestTracker_LinkSubTaskRefusesAnEpicsStory(t *testing.T) {
+	// Given the epic ABC-1 with the story ABC-2
+	fake, tracker := subTaskSite(t)
+	fake.Put("ABC-2", "acc-ann")
+	fake.MakeChildOf("ABC-2", "ABC-1")
+
+	// When linking ABC-2 as a sub-task of ABC-1
+	err := tracker.LinkSubTask(t.Context(), "ABC-1", "ABC-2", nil)
+
+	// Then it is refused, saying it is not a sub-task
+	if err == nil || !strings.Contains(err.Error(), "ABC-2 is not a sub-task of ABC-1") {
+		t.Errorf("LinkSubTask = %v, want an error saying ABC-2 is not a sub-task of ABC-1", err)
 	}
 }
 

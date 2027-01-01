@@ -70,11 +70,7 @@ func defaultWorkflow() map[string][]fakeTransition {
 	}
 }
 
-var (
-	searchPattern   = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory != Done AND labels = "([^"]*)"`)
-	subTasksPattern = regexp.MustCompile(`^parent = "([^"]*)" ORDER BY created ASC$`)
-	newestPattern   = regexp.MustCompile(`^project = "([^"]*)" ORDER BY created DESC$`)
-)
+var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory != Done AND labels = "([^"]*)"`)
 
 // The issue types of the fake's projects.
 var (
@@ -129,7 +125,7 @@ func (f *fakeJira) put(issue jira.Issue, changes []jira.History) {
 	f.changelog[issue.Key] = changes
 }
 
-// withLinks is issue with its Blocks links, each naming the other issue as it is now.
+// withLinks is issue with its Blocks links and its sub-tasks, each naming the other issue as it is now.
 func (f *fakeJira) withLinks(issue jira.Issue) jira.Issue {
 	linked := func(key string) *jira.LinkedIssue {
 		other := f.issues[key]
@@ -142,6 +138,12 @@ func (f *fakeJira) withLinks(issue jira.Issue) jira.Issue {
 			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, InwardIssue: linked(b[0])})
 		case b[0]:
 			issue.Fields.IssueLinks = append(issue.Fields.IssueLinks, jira.IssueLink{Type: blocks, OutwardIssue: linked(b[1])})
+		}
+	}
+	for _, key := range f.order {
+		fields := f.issues[key].Fields
+		if fields.Parent != nil && fields.Parent.Key == issue.Key && fields.IssueType.Subtask {
+			issue.Fields.Subtasks = append(issue.Fields.Subtasks, *linked(key))
 		}
 	}
 	return issue
@@ -220,7 +222,7 @@ func (f *fakeJira) createIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": issue.ID, "key": key, "self": "https://example.atlassian.net/rest/api/3/issue/" + issue.ID})
 }
 
-// addLink keeps a Blocks link from the body's outward issue, the blocker, to its inward one.
+// addLink keeps a Blocks link from the body's inward issue, the blocker, to its outward one.
 func (f *fakeJira) addLink(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -241,7 +243,7 @@ func (f *fakeJira) addLink(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f.blocks = append(f.blocks, [2]string{body.OutwardIssue.Key, body.InwardIssue.Key})
+	f.blocks = append(f.blocks, [2]string{body.InwardIssue.Key, body.OutwardIssue.Key})
 	w.WriteHeader(http.StatusCreated)
 }
 
@@ -336,26 +338,6 @@ func (f *fakeJira) search(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	jql := r.URL.Query().Get("jql")
 	f.jqls = append(f.jqls, jql)
-	if m := subTasksPattern.FindStringSubmatch(jql); m != nil {
-		var found []jira.Issue
-		for _, key := range f.order {
-			if issue := f.issues[key]; issue.Fields.Parent != nil && issue.Fields.Parent.Key == m[1] {
-				found = append(found, f.withLinks(issue))
-			}
-		}
-		writeJSON(w, map[string]any{"issues": found})
-		return
-	}
-	if m := newestPattern.FindStringSubmatch(jql); m != nil {
-		var found []jira.Issue
-		for _, key := range slices.Backward(f.order) {
-			if project, _, _ := cutKey(key); project == m[1] {
-				found = append(found, f.issues[key])
-			}
-		}
-		writeJSON(w, map[string]any{"issues": found})
-		return
-	}
 	m := searchPattern.FindStringSubmatch(jql)
 	if m == nil {
 		w.WriteHeader(http.StatusBadRequest)

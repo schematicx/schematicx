@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -107,6 +108,15 @@ func (a *API) MakeSubTaskOf(key, parent string) {
 	defer a.mu.Unlock()
 	issue := a.issues[key]
 	issue.Fields.IssueType = &SubTaskType
+	issue.Fields.Parent = &jira.LinkedIssue{Key: parent}
+	a.issues[key] = issue
+}
+
+// MakeChildOf makes issue key a child of the epic parent that is no sub-task, such as a story.
+func (a *API) MakeChildOf(key, parent string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	issue := a.issues[key]
 	issue.Fields.Parent = &jira.LinkedIssue{Key: parent}
 	a.issues[key] = issue
 }
@@ -264,7 +274,7 @@ func createdAt(n int) time.Time {
 	return start.Add(time.Duration(n) * time.Minute)
 }
 
-// withLinks is issue with the links kept for it, each naming the other issue as it is now.
+// withLinks is issue with the links kept for it and its sub-tasks, each naming the other issue as it is now.
 func (a *API) withLinks(issue jira.Issue) jira.Issue {
 	linked := func(key string) *jira.LinkedIssue {
 		other := a.issues[key]
@@ -285,6 +295,13 @@ func (a *API) withLinks(issue jira.Issue) jira.Issue {
 	if issue.Fields.Parent != nil {
 		parent := linked(issue.Fields.Parent.Key)
 		issue.Fields.Parent = parent
+	}
+	issue.Fields.Subtasks = nil
+	for _, key := range slices.Sorted(maps.Keys(a.issues)) {
+		fields := a.issues[key].Fields
+		if fields.Parent != nil && fields.Parent.Key == issue.Key && fields.IssueType.Subtask {
+			issue.Fields.Subtasks = append(issue.Fields.Subtasks, *linked(key))
+		}
 	}
 	return issue
 }
@@ -317,20 +334,13 @@ func (a *API) Category(key string) string {
 	return a.issues[key].Fields.Status.StatusCategory.Key
 }
 
-// Search answers, ordered by created and then by key, the sub-tasks of the issue a `parent = "<key>"` clause names,
-// or else every issue of the project a `project = "<key>"` clause names; DESC reverses the order.
+// Search answers, ordered by created and then by key, every issue of the project a `project = "<key>"` clause names.
 func (a *API) Search(_ context.Context, jql string) ([]jira.Issue, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var found []jira.Issue
 	for key, issue := range a.issues {
-		var matches bool
-		if strings.HasPrefix(jql, "parent = ") {
-			matches = issue.Fields.Parent != nil && strings.HasPrefix(jql, `parent = "`+issue.Fields.Parent.Key+`"`)
-		} else {
-			matches = strings.Contains(jql, `project = "`+projectOf(key)+`"`)
-		}
-		if matches {
+		if strings.Contains(jql, `project = "`+projectOf(key)+`"`) {
 			found = append(found, a.withLinks(issue))
 		}
 	}
@@ -340,9 +350,6 @@ func (a *API) Search(_ context.Context, jql string) ([]jira.Issue, error) {
 		}
 		return strings.Compare(x.Key, y.Key)
 	})
-	if strings.HasSuffix(jql, " DESC") {
-		slices.Reverse(found)
-	}
 	return found, nil
 }
 

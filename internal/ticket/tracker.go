@@ -11,6 +11,10 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
+// ErrNoSubTasks is wrapped by the error of CreateSubTask for a parent that can never get sub-tasks, though others of its
+// tracker can; the error says why.
+var ErrNoSubTasks = errors.New("the ticket cannot get sub-tasks")
+
 // ErrNoFittingMove is wrapped by the error of SetState when the tracker's workflow offers the ticket no move to the
 // state that it can make by itself, such as one that asks for a field.
 var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
@@ -43,7 +47,7 @@ type Tracker interface {
 	// NewSubTask's After; "" when the tracker has none.
 	Newest(ctx context.Context, parentKey string) (string, error)
 	// CreateSubTask creates a sub-task of the ticket with parentKey and answers it, to do. A tracker that cannot create
-	// sub-tasks answers an error wrapping ErrUnsupported. A sub-task created but not marked blocked by one of its
+	// sub-tasks answers an error wrapping ErrUnsupported, and one that cannot for this parent ErrNoSubTasks. A sub-task created but not marked blocked by one of its
 	// blockers answers it with a *BlockerError; one created but not made a sub-task answers it with another error. One
 	// the tracker may have created, but does not show, answers no ticket and an error wrapping ErrMayExist; one
 	// it shows closed answers it, not made a sub-task, with an error wrapping ErrTicketClosed.

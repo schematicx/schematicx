@@ -276,18 +276,21 @@ deleted during that look, it is looked for again at a later try instead of being
 A Jira ticket's parts are Jira sub-tasks: `create_subissue` creates an issue of the project's sub-task type with the
 ticket as its parent, so in the ticket's project, without labels, and a Blocks link from each `blocked_by` sub-task. Its
 text ends with a marker of the attempt, by which a sub-task whose answer was lost is found among the ticket's
-sub-tasks created by the gateway's account, so that filing the task again does not create a second one. Jira puts a
+sub-tasks created by the gateway's account, so that filing the task again does not create a second one, but adds the
+links still missing. The sub-tasks are read from the ticket itself and not through Jira's search, which can miss a new
+issue for a while and also finds the stories of an epic: those are no parts, and are neither built nor closed. Jira puts a
 sub-task in its parent's project, whose keys number its issues uniquely, so the tools take a sub-task's number as they
 do on GitHub and name it by its whole key (`ABC-13`); a sub-task in another project, such as a moved one, is refused
 by its key. The
 `subissue` entries of a Jira sub-task carry its `key` and `url`. Two tickets cannot get sub-tasks, and
-`create_subissue` answers why, creating nothing: one of a project without a sub-task issue type, and one that is itself
+`create_subissue` answers why, creating nothing and letting the run finish without sub-issues: one of a project without a sub-task issue type, and one that is itself
 a sub-task. The gateway's account creates the sub-tasks, so a label it puts on one starts no work, as with any ticket
 ([Jira](#jira)); one a trusted account adds does.
 
 Labels stay as people set them: adding a label answers `ErrUnsupported`. A Jira ticket may be
 private while the repo is not, so its PR is titled with the ticket's key and its body names the key (`Ticket: ABC-12`);
-nothing the engine writes on GitHub holds the ticket's title or text. Its branch is named after the key too: `open_pr`
+nothing the engine writes on GitHub holds the title or text of the ticket or of a sub-task, whose merge commit names its
+key. Its branch is named after the key too: `open_pr`
 refuses to publish one that is not, such as one an older version named after the title, and tells the agent to rename it
 and stop, so that a retry pushes the new name. An agent that cannot change the repo, such as Codex in its read-only
 sandbox, is told to stop with the command for a person to run in the clone. Jira's webhooks and Jira Data Center are not supported.

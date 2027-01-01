@@ -27,10 +27,11 @@ func subTaskJira(t *testing.T) (site string, links func() []string, requests *at
 	t.Helper()
 	requests = &atomic.Int64{}
 	var mu sync.Mutex
-	issues := map[string]map[string]any{"ABC-1": {"id": "10001", "key": "ABC-1", "fields": map[string]any{
+	parentFields := map[string]any{
 		"summary": "Plan", "status": map[string]any{"name": "To Do", "statusCategory": map[string]any{"key": "new"}},
 		"issuetype": map[string]any{"id": "10001", "name": "Task"}, "project": map[string]any{"key": "ABC"},
-	}}}
+	}
+	issues := map[string]map[string]any{"ABC-1": {"id": "10001", "key": "ABC-1", "fields": parentFields}}
 	var order []string
 	var kept []string
 	answer := func(w http.ResponseWriter, code int, v any) {
@@ -49,20 +50,17 @@ func subTaskJira(t *testing.T) (site string, links func() []string, requests *at
 		case "GET /rest/api/3/myself":
 			answer(w, http.StatusOK, map[string]any{"accountId": "acc-factory"})
 		case "GET /rest/api/3/issue/ABC-1":
+			subtasks := []any{}
+			for _, key := range order {
+				subtasks = append(subtasks, map[string]any{"key": key})
+			}
+			parentFields["subtasks"] = subtasks
 			answer(w, http.StatusOK, issues["ABC-1"])
 		case "GET /rest/api/3/issue/createmeta/ABC/issuetypes":
 			answer(w, http.StatusOK, map[string]any{"total": 2, "issueTypes": []any{
 				map[string]any{"id": "10001", "name": "Task"},
 				map[string]any{"id": "10003", "name": "Sub-task", "subtask": true},
 			}})
-		case "GET /rest/api/3/search/jql":
-			found := []any{}
-			if r.URL.Query().Get("jql") == `parent = "ABC-1" ORDER BY created ASC` {
-				for _, key := range order {
-					found = append(found, issues[key])
-				}
-			}
-			answer(w, http.StatusOK, map[string]any{"issues": found})
 		case "POST /rest/api/3/issue":
 			var body struct {
 				Fields map[string]any `json:"fields"`
@@ -81,7 +79,7 @@ func subTaskJira(t *testing.T) (site string, links func() []string, requests *at
 				OutwardIssue struct{ Key string } `json:"outwardIssue"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			kept = append(kept, body.OutwardIssue.Key+" "+strings.ToLower(body.Type.Name)+" "+body.InwardIssue.Key)
+			kept = append(kept, body.InwardIssue.Key+" "+strings.ToLower(body.Type.Name)+" "+body.OutwardIssue.Key)
 			w.WriteHeader(http.StatusCreated)
 		default:
 			answer(w, http.StatusNotFound, map[string]any{"errorMessages": []string{"not here"}})

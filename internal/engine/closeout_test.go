@@ -316,35 +316,42 @@ func TestCheckWaits_ClosesASkippedSubIssueStillOpenAsNotPlannedAndTheRestAsCompl
 	t.Parallel()
 
 	// Given G-1 held at implement because its PR #5 changes repo.yaml, its issue #7 with open sub-issue #8, which a
-	// run of G-1 recorded skipped but left open, a closed #9 and an open #10, and the PR then merged by a person
+	// run of G-1 recorded skipped but left open, a closed #9, an open #10 and an open #11 that was skipped, reopened and
+	// then merged, and the PR then merged by a person
 	f, pulls := mergeApprovalFixture(t, mergesWithoutReview, nil, "")
 	pulls.changed = []map[string]string{{"filename": ".factory/repo.yaml"}}
 	mergeRunOnce(t, f)
 	gh, _ := withCloseOut(t, f)
-	gh.subs = append(gh.subs, map[string]any{"number": 10, "id": 1010, "title": "Another part", "state": "open"})
+	gh.subs = append(gh.subs, map[string]any{"number": 10, "id": 1010, "title": "Another part", "state": "open"},
+		map[string]any{"number": 11, "id": 1011, "title": "Reopened part", "state": "open"})
 	runs, err := f.store.Runs(t.Context(), "G", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := factory.NewEntry(factory.KindSubissue, factory.SubissueData{
-		Action: factory.SubissueSkipped, Number: 8, Title: "Open part", LeftOpen: true,
-	}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.AddRunEntry(t.Context(), runs[0].ID, entry); err != nil {
-		t.Fatal(err)
+	for _, data := range []factory.SubissueData{
+		{Action: factory.SubissueSkipped, Number: 8, Title: "Open part", LeftOpen: true},
+		{Action: factory.SubissueSkipped, Number: 11, Title: "Reopened part"},
+		{Action: factory.SubissueMerged, Number: 11, Title: "Reopened part"},
+	} {
+		entry, err := factory.NewEntry(factory.KindSubissue, data, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.AddRunEntry(t.Context(), runs[0].ID, entry); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pulls.setPull(mergePull(branch, "closed", true))
 
 	// When the engine checks the waits
 	checkWaits(t, f.engine)
 
-	// Then #7 and #10 were closed as completed and #8 as not planned
+	// Then #7, #10 and #11 were closed as completed and #8 as not planned
 	want := map[string]string{
 		"/repos/acme/widgets/issues/7":  "completed",
 		"/repos/acme/widgets/issues/8":  "not_planned",
 		"/repos/acme/widgets/issues/10": "completed",
+		"/repos/acme/widgets/issues/11": "completed",
 	}
 	if diff := cmp.Diff(want, closed(t, gh)); diff != "" {
 		t.Errorf("issues closed (-want +got):\n%s", diff)

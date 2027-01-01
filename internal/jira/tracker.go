@@ -246,26 +246,15 @@ var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, f
 // categoryKeys is the key of the Jira status category of each state.
 var categoryKeys = map[factory.State]string{factory.ToDo: "new", factory.InProgress: "indeterminate", factory.Done: "done"}
 
-// Newest returns the key of the newest issue of the project of the issue with parentKey (ABC-12), "" when it has none:
-// Jira creates a sub-task in its parent's project.
-func (tr Tracker) Newest(ctx context.Context, parentKey string) (string, error) {
-	if err := checkKey(parentKey); err != nil {
-		return "", err
-	}
-	project, _ := splitKey(parentKey)
-	issues, err := tr.api.Search(ctx, fmt.Sprintf("project = %s ORDER BY created DESC", quote(project)))
-	if err != nil {
-		return "", err
-	}
-	if len(issues) == 0 {
-		return "", nil
-	}
-	return issues[0].Key, nil
+// Newest answers "": CreateSubTask looks for a lost sub-task only among the parent's own, which needs no bound.
+func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {
+	return "", checkKey(parentKey)
 }
 
 // CreateSubTask creates an issue of its project's sub-task type with in's title and Markdown text as a sub-task of the
 // issue with parentKey (ABC-12), without labels, and marks it blocked by each of in.BlockedBy, which must be sub-tasks
-// of that issue. A project without a sub-task type, and a parent that is itself a sub-task, answer an error saying so.
+// of that issue. A project without a sub-task type, and a parent that is itself a sub-task, answer an error saying so,
+// wrapping ticket.ErrNoSubTasks.
 // A blocker Jira refuses answers the sub-task with a *ticket.BlockerError naming the first one. A sub-task whose
 // creation's answer was lost is found among the parent's sub-tasks by in.Attempt; when Jira does not show it, no
 // ticket is answered, with an error wrapping ticket.ErrMayExist. One found done is answered with an error wrapping
@@ -278,22 +267,17 @@ func (tr Tracker) CreateSubTask(ctx context.Context, parentKey string, in ticket
 	if err != nil {
 		return factory.Ticket{}, err
 	}
-	if parent.Fields.IssueType != nil && parent.Fields.IssueType.Subtask {
-		return factory.Ticket{}, fmt.Errorf("%s is itself a sub-task, and Jira gives a sub-task no sub-tasks", parentKey)
+	if isSubTask(parent) {
+		return factory.Ticket{}, fmt.Errorf("%s is itself a sub-task, and Jira gives a sub-task no sub-tasks: %w", parentKey,
+			ticket.ErrNoSubTasks)
 	}
 	project, _ := splitKey(parentKey)
 	if parent.Fields.Project != nil && parent.Fields.Project.Key != "" {
 		project = parent.Fields.Project.Key
 	}
-	if len(in.BlockedBy) > 0 {
-		subs, err := tr.SubTasks(ctx, parentKey)
-		if err != nil {
-			return factory.Ticket{}, err
-		}
-		for _, blocker := range in.BlockedBy {
-			if !slices.ContainsFunc(subs, func(sub factory.Ticket) bool { return sub.Key == blocker }) {
-				return factory.Ticket{}, fmt.Errorf("blocker %s is not a sub-task of %s", blocker, parentKey)
-			}
+	for _, blocker := range in.BlockedBy {
+		if !slices.ContainsFunc(parent.Fields.Subtasks, func(sub LinkedIssue) bool { return sub.Key == blocker }) {
+			return factory.Ticket{}, fmt.Errorf("blocker %s is not a sub-task of %s", blocker, parentKey)
 		}
 	}
 	types, err := tr.api.IssueTypes(ctx, project)
@@ -302,8 +286,8 @@ func (tr Tracker) CreateSubTask(ctx context.Context, parentKey string, in ticket
 	}
 	i := slices.IndexFunc(types, func(t IssueType) bool { return t.Subtask })
 	if i < 0 {
-		return factory.Ticket{}, fmt.Errorf("the Jira project %s has no sub-task issue type, so %s cannot get sub-tasks",
-			project, parentKey)
+		return factory.Ticket{}, fmt.Errorf("the Jira project %s has no sub-task issue type, so %s cannot get sub-tasks: %w",
+			project, parentKey, ticket.ErrNoSubTasks)
 	}
 	created, found, err := tr.createIssue(ctx, parentKey, NewIssue{
 		Project: project, IssueType: types[i].ID, Parent: parentKey, Summary: in.Title,
@@ -340,15 +324,8 @@ func (tr Tracker) createIssue(ctx context.Context, parentKey string, issue NewIs
 		return Issue{}, false, fmt.Errorf("attempt %q: want only letters, digits and . _ : -", in.Attempt)
 	}
 	marker := "<!-- schematicx kind=" + subTaskMarker + " ref=" + parentKey + "/" + in.Attempt + " -->"
-	after := 0
-	if in.After != "" {
-		if err := checkKey(in.After); err != nil {
-			return Issue{}, false, err
-		}
-		_, after = splitKey(in.After)
-	}
 	if in.MayExist {
-		found, ok, err := tr.findCreated(ctx, parentKey, marker, after)
+		found, ok, err := tr.findCreated(ctx, parentKey, marker)
 		if err != nil {
 			return Issue{}, false, fmt.Errorf("%w: %w", ticket.ErrMayExist, err)
 		}
@@ -361,30 +338,25 @@ func (tr Tracker) createIssue(ctx context.Context, parentKey string, issue NewIs
 	if err == nil || refusedByJira(err) {
 		return created, false, err
 	}
-	found, ok, lookErr := tr.findCreated(ctx, parentKey, marker, after)
+	found, ok, lookErr := tr.findCreated(ctx, parentKey, marker)
 	if ok {
 		return found, true, nil
 	}
 	return Issue{}, false, fmt.Errorf("%w: %w", ticket.ErrMayExist, errors.Join(err, lookErr))
 }
 
-// findCreated looks for the sub-task of the issue with parentKey, numbered above after, that the access's own account
-// created and whose text ends with marker. Anyone can copy the marker, so one another account created is passed by.
-func (tr Tracker) findCreated(ctx context.Context, parentKey, marker string, after int) (Issue, bool, error) {
+// findCreated looks for the sub-task of the issue with parentKey that the access's own account created and whose text
+// ends with marker. Anyone can copy the marker, so one another account created is passed by.
+func (tr Tracker) findCreated(ctx context.Context, parentKey, marker string) (Issue, bool, error) {
 	own, err := tr.api.Myself(ctx)
 	if err != nil {
 		return Issue{}, false, err
 	}
-	issues, err := tr.api.Search(ctx, subTasksJQL(parentKey))
+	issues, err := tr.subTasks(ctx, parentKey)
 	if err != nil {
 		return Issue{}, false, err
 	}
-	project, _ := splitKey(parentKey)
 	for _, issue := range issues {
-		issueProject, number := splitKey(issue.Key)
-		if issueProject == project && number <= after {
-			continue
-		}
 		if issue.Fields.Creator == nil || issue.Fields.Creator.AccountID != own {
 			continue
 		}
@@ -443,7 +415,7 @@ func (tr Tracker) LinkSubTask(ctx context.Context, parentKey, key string, blocke
 	if err != nil {
 		return err
 	}
-	if issue.Fields.Parent == nil || issue.Fields.Parent.Key != parentKey {
+	if !isSubTask(issue) || issue.Fields.Parent == nil || issue.Fields.Parent.Key != parentKey {
 		return fmt.Errorf("%s is not a sub-task of %s, and Jira makes an issue a sub-task only when it is created",
 			key, parentKey)
 	}
@@ -458,7 +430,7 @@ func (tr Tracker) SubTasks(ctx context.Context, parentKey string) ([]factory.Tic
 	if err := checkKey(parentKey); err != nil {
 		return nil, err
 	}
-	issues, err := tr.api.Search(ctx, subTasksJQL(parentKey))
+	issues, err := tr.subTasks(ctx, parentKey)
 	if err != nil {
 		return nil, err
 	}
@@ -469,8 +441,31 @@ func (tr Tracker) SubTasks(ctx context.Context, parentKey string) ([]factory.Tic
 	return tickets, nil
 }
 
-func subTasksJQL(parentKey string) string {
-	return fmt.Sprintf("parent = %s ORDER BY created ASC", quote(parentKey))
+// subTasks reads the sub-tasks the issue with parentKey names, oldest first. Jira's search is not used: it can miss an
+// issue just created, and its parent clause also finds the stories of an epic.
+func (tr Tracker) subTasks(ctx context.Context, parentKey string) ([]Issue, error) {
+	parent, err := tr.api.GetIssue(ctx, parentKey)
+	if err != nil {
+		return nil, err
+	}
+	issues := make([]Issue, 0, len(parent.Fields.Subtasks))
+	for _, sub := range parent.Fields.Subtasks {
+		issue, err := tr.api.GetIssue(ctx, sub.Key)
+		if err != nil {
+			return nil, err
+		}
+		if isSubTask(issue) {
+			issues = append(issues, issue)
+		}
+	}
+	slices.SortStableFunc(issues, func(a, b Issue) int {
+		return parseTime(a.Fields.Created).Compare(parseTime(b.Fields.Created))
+	})
+	return issues, nil
+}
+
+func isSubTask(issue Issue) bool {
+	return issue.Fields.IssueType != nil && issue.Fields.IssueType.Subtask
 }
 
 // Blockers returns the issues the issue with key (ABC-12) is linked to as blocked by, open and done.

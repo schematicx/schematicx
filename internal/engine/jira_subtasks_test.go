@@ -168,11 +168,11 @@ func TestCreateSubissue_FindsAJiraSubTaskWhoseAnswerWasLostWhenTheTaskIsFiledAga
 	t.Parallel()
 
 	// Given a plan station on Jira's ABC-12, and a Jira that creates the first sub-task but loses the answer, and whose
-	// listings of ABC-12's sub-tasks do not show it until the second filing looks for its attempt
+	// reads of ABC-12 do not name it until the second filing looks for its attempt
 	api := &jiratest.API{}
 	api.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
 	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
-	f = subTaskToolsFixture(t, f, &searchHiding{API: api, hide: 2}, newSubIssuesGitHub())
+	f = subTaskToolsFixture(t, f, &subTasksHiding{API: api, hide: 3}, newSubIssuesGitHub())
 
 	// When the agent files the task, then again with the same title
 	answers := answerTexts(toolsRun(t, f,
@@ -192,22 +192,105 @@ func TestCreateSubissue_FindsAJiraSubTaskWhoseAnswerWasLostWhenTheTaskIsFiledAga
 	}
 }
 
-// searchHiding is a Jira whose first hide searches for sub-tasks that find any answer none.
-type searchHiding struct {
+// subTasksHiding is a Jira whose first hide reads of an issue that has sub-tasks name none.
+type subTasksHiding struct {
 	*jiratest.API
 	mu   sync.Mutex
 	hide int
 }
 
-func (s *searchHiding) Search(ctx context.Context, jql string) ([]jira.Issue, error) {
-	issues, err := s.API.Search(ctx, jql)
+func (s *subTasksHiding) GetIssue(ctx context.Context, key string) (jira.Issue, error) {
+	issue, err := s.API.GetIssue(ctx, key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.HasPrefix(jql, "parent = ") && len(issues) > 0 && s.hide > 0 {
+	if len(issue.Fields.Subtasks) > 0 && s.hide > 0 {
 		s.hide--
-		return nil, err
+		issue.Fields.Subtasks = nil
 	}
-	return issues, err
+	return issue, err
+}
+
+func TestCreateSubissue_FinishesAJiraSubTaskWhoseAnswerWasLostOnceItIsListed(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12 with its sub-task ABC-13, and a Jira that creates the next sub-task but
+	// loses the answer, and shows it only after the look that follows
+	api := &jiratest.API{}
+	api.AnswerNextCreates(jiratest.Answer{Apply: true, Err: errors.New("connection reset")})
+	f := jiraTicketFixture(t, api, &bytes.Buffer{}, station("plan", to(factory.End)))
+	api.Put("ABC-13", "alice")
+	api.MakeSubTaskOf("ABC-13", "ABC-12")
+	f = subTaskToolsFixture(t, f, &hidingAfterCreate{API: api}, newSubIssuesGitHub())
+
+	// When the agent files a task blocked by 13, then again with the same title, and once more
+	args := subissueArgs("Test the label", 13)
+	answers := answerTexts(toolsRun(t, f, toolCall{"create_subissue", args}, toolCall{"create_subissue", args},
+		toolCall{"create_subissue", args}))
+
+	// Then the second answers ABC-14 as created, and the third that it exists, its attempt being settled
+	if !strings.HasPrefix(answers[0], "refused: create_subissue could not confirm whether the tracker created") {
+		t.Errorf("first answer = %q, want that it may exist", answers[0])
+	}
+	want := []string{
+		"Created sub-issue ABC-14: Test the label",
+		"ABC-14 Test the label already exists as a sub-issue; it is not filed again.",
+	}
+	if diff := cmp.Diff(want, answers[1:]); diff != "" {
+		t.Errorf("later answers (-want +got):\n%s", diff)
+	}
+	// And ABC-14 is blocked by ABC-13 and recorded as planned once, by its key and URL
+	blockers, err := jira.NewTracker(api, jiraSite).Blockers(t.Context(), "ABC-14")
+	if err != nil || len(blockers) != 1 || blockers[0].Key != "ABC-13" {
+		t.Errorf("blockers of ABC-14 = %+v, %v; want ABC-13", blockers, err)
+	}
+	at := now.UTC().Format("2006-01-02T15:04:05Z07:00")
+	wantEntries := []factory.SubissueData{{
+		Action: "planned", Number: 14, Title: "Test the label", At: at, Key: "ABC-14", URL: jiraSite + "/browse/ABC-14",
+	}}
+	if diff := cmp.Diff(wantEntries, subissueEntries(t, f)); diff != "" {
+		t.Errorf("subissue entries (-want +got):\n%s", diff)
+	}
+}
+
+// hidingAfterCreate is a Jira whose first read of an issue with sub-tasks after a create names none.
+type hidingAfterCreate struct {
+	*jiratest.API
+	mu   sync.Mutex
+	hide bool
+}
+
+func (h *hidingAfterCreate) CreateJiraIssue(ctx context.Context, in jira.NewIssue) (jira.Issue, error) {
+	h.mu.Lock()
+	h.hide = true
+	h.mu.Unlock()
+	return h.API.CreateJiraIssue(ctx, in)
+}
+
+func (h *hidingAfterCreate) GetIssue(ctx context.Context, key string) (jira.Issue, error) {
+	issue, err := h.API.GetIssue(ctx, key)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hide && len(issue.Fields.Subtasks) > 0 {
+		h.hide = false
+		issue.Fields.Subtasks = nil
+	}
+	return issue, err
+}
+
+func TestCreateSubissue_RefusesAJiraTitleOver255Characters(t *testing.T) {
+	t.Parallel()
+
+	// Given a plan station on Jira's ABC-12
+	api := &jiratest.API{}
+	f := jiraPlanFixture(t, api, newSubIssuesGitHub())
+
+	// When the agent files a task with a title of 256 characters
+	answer := answerTexts(toolsRun(t, f, toolCall{"create_subissue", subissueArgs(strings.Repeat("a", 256))}))[0]
+
+	// Then it is refused, naming Jira's limit
+	if want := "refused: title is at most 255 characters for a Jira sub-task."; answer != want {
+		t.Errorf("answer = %q, want %q", answer, want)
+	}
 }
 
 func TestCreateSubissue_RefusesAJiraTicketThatCannotGetSubTasksSayingWhy(t *testing.T) {
@@ -237,7 +320,10 @@ func TestCreateSubissue_RefusesAJiraTicketThatCannotGetSubTasksSayingWhy(t *test
 			// When the agent files a task
 			answer := answerTexts(toolsRun(t, f, toolCall{"create_subissue", subissueArgs("Add the label")}))[0]
 
-			// Then it is refused saying why, and Jira is as it was
+			// Then it is refused saying why, finish is accepted all the same, and Jira is as it was
+			if w, err := f.store.WorkItem(t.Context(), "G", 1); err != nil || !w.Ended {
+				t.Errorf("work item = %+v, %v; want it ended", w, err)
+			}
 			if !strings.HasPrefix(answer, "refused: create_subissue could not create the issue: ") ||
 				!strings.Contains(answer, tt.want) {
 				t.Errorf("answer = %q, want a refusal saying %q", answer, tt.want)
@@ -313,7 +399,12 @@ func TestMergeSubissue_MovesTheMergedJiraSubTaskToDone(t *testing.T) {
 		t.Fatalf("RunOnce: %v", err)
 	}
 
-	// Then the merge is answered without a problem, ABC-13 is in Done, and the merged entry names it by key and URL
+	// Then the merge commit names ABC-13 only by its key
+	subjects := gitIn(t, f.clone, "log", "--branches", "--format=%s")
+	if !strings.Contains(subjects, "Merge #13: ABC-13\n") || strings.Contains(subjects, "Issue ABC-13") {
+		t.Errorf("commit subjects = %q, want Merge #13: ABC-13 and not the title", subjects)
+	}
+	// And the merge is answered without a problem, ABC-13 is in Done, and the merged entry names it by key and URL
 	answer := readToolAnswer(t, filepath.Join(dir, "merge-0"))
 	if text := answer.Content[0].Text; answer.IsError || !strings.Contains(text, "sub-issue ABC-13 ") ||
 		!strings.HasSuffix(text, "is done.") {
