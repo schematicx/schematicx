@@ -12,16 +12,16 @@ import (
 // adfNode is a node of Jira's document format (ADF).
 type adfNode struct {
 	Type    string         `json:"type"`
-	Text    string         `json:"text"`
-	Attrs   map[string]any `json:"attrs"`
-	Marks   []adfMark      `json:"marks"`
-	Content []adfNode      `json:"content"`
+	Text    string         `json:"text,omitempty"`
+	Attrs   map[string]any `json:"attrs,omitempty"`
+	Marks   []adfMark      `json:"marks,omitempty"`
+	Content []adfNode      `json:"content,omitempty"`
 }
 
 // adfMark is a mark on an ADF text node, such as strong or a link.
 type adfMark struct {
 	Type  string         `json:"type"`
-	Attrs map[string]any `json:"attrs"`
+	Attrs map[string]any `json:"attrs,omitempty"`
 }
 
 // inlineTypes are the ADF nodes that sit inside a block's line of text.

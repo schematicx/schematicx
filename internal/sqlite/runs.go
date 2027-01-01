@@ -582,16 +582,30 @@ func (s *Store) MarkBranchMade(ctx context.Context, runID int64) error {
 }
 
 // SetPullRequest records the PR number at url as run runID's work item's pull request; an unknown run answers
-// ErrNotFound.
+// ErrNotFound. A Jira ticket's work item also keeps it among all its PRs, for PullRequestsMissingTicketWrites.
 func (s *Store) SetPullRequest(ctx context.Context, runID int64, number int, url string) error {
-	n, err := New(s.writer).SetWorkItemPullRequestForRun(ctx, SetWorkItemPullRequestForRunParams{
+	tx, err := s.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set PR of run %d: %w", runID, err)
+	}
+	q := New(tx)
+	n, err := q.SetWorkItemPullRequestForRun(ctx, SetWorkItemPullRequestForRunParams{
 		PrNumber: sql.NullInt64{Int64: int64(number), Valid: true}, PrUrl: sql.NullString{String: url, Valid: true},
 		ID: runID,
 	})
 	if err == nil && n == 0 {
 		err = ErrNotFound
 	}
+	if err == nil {
+		err = q.AddTicketPullRequestForRun(ctx, AddTicketPullRequestForRunParams{
+			Number: int64(number), Url: url, RunID: runID, Tracker: factory.JiraTracker,
+		})
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
+		_ = tx.Rollback()
 		return fmt.Errorf("set PR of run %d: %w", runID, err)
 	}
 	return nil

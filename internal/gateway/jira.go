@@ -2,16 +2,18 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/schematicx/schematicx/internal/jira"
 )
 
-// jiraPrefix is where the gateway answers the engine's reads of Jira.
+// jiraPrefix is where the gateway answers the engine's reads and moves of Jira's issues.
 const jiraPrefix = "/gateway/v1/jira"
 
 // jiraAccountWire answers a read of the access's Jira account.
@@ -19,8 +21,26 @@ type jiraAccountWire struct {
 	AccountID string `json:"accountId"`
 }
 
+// jiraTransitionWire is the body of moving an issue: the id of the transition Jira offers it.
+type jiraTransitionWire struct {
+	ID string `json:"id"`
+}
+
+// jiraCommentWire is the body of commenting on an issue, a document in Jira's format (ADF), and the answer, the
+// comment's id.
+type jiraCommentWire struct {
+	Body json.RawMessage `json:"body,omitempty"`
+	ID   string          `json:"id,omitempty"`
+}
+
+// maxJiraComment bounds a comment's document; Jira itself takes at most 32,767 characters of text.
+const maxJiraComment = 256 << 10
+
 // jiraSiteParam names the Jira site the engine's settings read.
 const jiraSiteParam = "site"
+
+// jiraStartAtParam is how many of an issue's comments to skip before the page read.
+const jiraStartAtParam = "startAt"
 
 // jiraOf is s's Jira client, or false after answering that the gateway holds no Jira access, or one to another site than
 // r names.
@@ -81,6 +101,78 @@ func (s *Server) jiraChangelog(w http.ResponseWriter, r *http.Request) {
 	s.answerJira(w, r, "jira changelog", changelog, err)
 }
 
+func (s *Server) jiraTransitions(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira transitions")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	transitions, err := client.Transitions(r.Context(), key)
+	s.answerJira(w, r, "jira transitions", transitions, err)
+}
+
+func (s *Server) jiraTransition(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira transition")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	var body jiraTransitionWire
+	if !isKey || !s.decode(w, r, "jira transition", &body) {
+		return
+	}
+	if body.ID == "" || strings.Trim(body.ID, "0123456789") != "" {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "the id is not a Jira transition's id such as 21"})
+		return
+	}
+	err := client.Transition(r.Context(), key, body.ID)
+	s.answerJira(w, r, "jira transition", doneWire{}, err)
+}
+
+func (s *Server) jiraComments(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira comments")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	if !isKey {
+		return
+	}
+	startAt, err := strconv.Atoi(r.URL.Query().Get(jiraStartAtParam))
+	if err != nil || startAt < 0 {
+		s.writeError(w, errorWire{Kind: kindBadRequest, Message: "startAt is not how many comments to skip"})
+		return
+	}
+	page, err := client.Comments(r.Context(), key, startAt)
+	s.answerJira(w, r, "jira comments", page, err)
+}
+
+func (s *Server) jiraComment(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.jiraOf(w, r, "jira comment")
+	key, isKey := "", false
+	if ok {
+		key, isKey = s.jiraKeyOf(w, r)
+	}
+	var body jiraCommentWire
+	if !isKey || !s.decode(w, r, "jira comment", &body) {
+		return
+	}
+	var doc struct {
+		Type string `json:"type"`
+	}
+	if len(body.Body) > maxJiraComment || json.Unmarshal(body.Body, &doc) != nil || doc.Type != "doc" {
+		s.writeError(w, errorWire{
+			Kind: kindBadRequest, Message: "the body is not a Jira document of at most 256 KiB",
+		})
+		return
+	}
+	id, err := client.AddComment(r.Context(), key, body.Body)
+	s.answerJira(w, r, "jira comment", jiraCommentWire{ID: id}, err)
+}
+
 func (s *Server) jiraMyself(w http.ResponseWriter, r *http.Request) {
 	client, ok := s.jiraOf(w, r, "jira myself")
 	if !ok {
@@ -119,8 +211,8 @@ func jiraWireOf(err error) errorWire {
 	return errorWire{Kind: kindFailed, Message: "Jira could not be read", Timeout: isTimeout(err)}
 }
 
-// JiraClient reads Jira through the gateway, which holds the access, with the methods of jira.API: the engine builds
-// its jira.Tracker on it.
+// JiraClient reads Jira and moves its issues through the gateway, which holds the access, with the methods of
+// jira.API: the engine builds its jira.Tracker on it.
 type JiraClient struct {
 	client *Client
 	site   string
@@ -128,7 +220,7 @@ type JiraClient struct {
 
 var _ jira.API = JiraClient{}
 
-// Jira is c's reads of the Jira site (https://example.atlassian.net), made in no run's name and as no identity. A gateway
+// Jira is c's reads and moves of the Jira site (https://example.atlassian.net), made in no run's name and as no identity. A gateway
 // reading another site answers each with an *OtherJiraSiteError.
 func (c *Client) Jira(site string) JiraClient {
 	own := *c.engine()
@@ -159,6 +251,12 @@ func (j JiraClient) get(ctx context.Context, action string, query url.Values, in
 	return j.client.send(ctx, http.MethodGet, jiraPrefix+action+"?"+query.Encode(), nil, into)
 }
 
+// post sends body to the gateway's action below jiraPrefix for j's site.
+func (j JiraClient) post(ctx context.Context, action string, body any) error {
+	query := url.Values{jiraSiteParam: {j.site}}
+	return j.client.send(ctx, http.MethodPost, jiraPrefix+action+"?"+query.Encode(), body, &doneWire{})
+}
+
 // Search returns every issue jql finds.
 func (j JiraClient) Search(ctx context.Context, jql string) ([]jira.Issue, error) {
 	var issues []jira.Issue
@@ -184,6 +282,47 @@ func (j JiraClient) Changelog(ctx context.Context, key string) (jira.Changelog, 
 		return jira.Changelog{}, fmt.Errorf("read the changelog of Jira issue %s through the gateway: %w", key, err)
 	}
 	return changelog, nil
+}
+
+// Transitions returns the moves Jira offers the issue with key (ABC-12) from its status now.
+func (j JiraClient) Transitions(ctx context.Context, key string) ([]jira.Transition, error) {
+	var transitions []jira.Transition
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/transitions", nil, &transitions); err != nil {
+		return nil, fmt.Errorf("read the transitions of Jira issue %s through the gateway: %w", key, err)
+	}
+	return transitions, nil
+}
+
+// Transition moves the issue with key (ABC-12) by the transition with id.
+func (j JiraClient) Transition(ctx context.Context, key, id string) error {
+	if err := j.post(ctx, "/issues/"+url.PathEscape(key)+"/transitions", jiraTransitionWire{ID: id}); err != nil {
+		return fmt.Errorf("move Jira issue %s by transition %s through the gateway: %w", key, id, err)
+	}
+	return nil
+}
+
+// AddComment posts body, a document in Jira's format, as a comment on the issue with key (ABC-12) and answers the
+// comment's id.
+func (j JiraClient) AddComment(ctx context.Context, key string, body json.RawMessage) (string, error) {
+	query := url.Values{jiraSiteParam: {j.site}}
+	var added jiraCommentWire
+	err := j.client.send(ctx, http.MethodPost, jiraPrefix+"/issues/"+url.PathEscape(key)+"/comments?"+query.Encode(),
+		jiraCommentWire{Body: body}, &added)
+	if err != nil {
+		return "", fmt.Errorf("comment on Jira issue %s through the gateway: %w", key, err)
+	}
+	return added.ID, nil
+}
+
+// Comments returns a page of the comments on the issue with key (ABC-12), oldest first, from the one after the first
+// startAt.
+func (j JiraClient) Comments(ctx context.Context, key string, startAt int) (jira.CommentPage, error) {
+	var page jira.CommentPage
+	query := url.Values{jiraStartAtParam: {strconv.Itoa(startAt)}}
+	if err := j.get(ctx, "/issues/"+url.PathEscape(key)+"/comments", query, &page); err != nil {
+		return jira.CommentPage{}, fmt.Errorf("read the comments of Jira issue %s through the gateway: %w", key, err)
+	}
+	return page, nil
 }
 
 // Myself returns the accountId of the account of the gateway's Jira access.

@@ -11,6 +11,10 @@ import (
 // ErrUnsupported is wrapped by the error of an operation the tracker cannot do; the engine goes on without it.
 var ErrUnsupported = errors.New("the tracker does not support this")
 
+// ErrNoFittingMove is wrapped by the error of SetState when the tracker's workflow offers the ticket no move to the
+// state that it can make by itself, such as one that asks for a field.
+var ErrNoFittingMove = errors.New("the tracker offers no fitting move to the state")
+
 // ErrMovedOn is wrapped by the error of StartedBy for a ticket that no longer is as Started listed it, such as one done
 // or moved to another key since; a later listing shows it as it is.
 var ErrMovedOn = errors.New("the ticket changed since it was listed")

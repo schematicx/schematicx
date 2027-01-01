@@ -37,3 +37,15 @@ const (
 	// Done is a ticket whose work has ended.
 	Done State = "done"
 )
+
+// JiraTracker is the Tracker of a Jira ticket.
+const JiraTracker = "jira"
+
+// JiraKey is t's key when t is a Jira ticket, such as ABC-12, and empty otherwise. A Jira ticket may be private while
+// the repo is not, so what goes on GitHub for it names this key and holds none of its text.
+func (t *Ticket) JiraKey() string {
+	if t == nil || t.Tracker != JiraTracker {
+		return ""
+	}
+	return t.Key
+}

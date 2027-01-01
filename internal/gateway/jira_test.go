@@ -4,20 +4,28 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/schematicx/schematicx/internal/config"
+	"github.com/schematicx/schematicx/internal/factory"
 	"github.com/schematicx/schematicx/internal/gateway"
 	"github.com/schematicx/schematicx/internal/jira"
+	"github.com/schematicx/schematicx/internal/ticket"
 )
 
 const (
@@ -279,5 +287,254 @@ func TestNew_KeepsTheJiraAccessFromTheProgramsTheGatewayStarts(t *testing.T) {
 				t.Error("the program's environment holds the Jira access")
 			}
 		})
+	}
+}
+
+// movableJira is a Jira offering ABC-1, to do, one move, 21 to In Progress, to the gateway's access, and the bodies of
+// the moves POSTed to it and the count of every request it got.
+func movableJira(t *testing.T) (site string, moves func() []string, requests *atomic.Int64) {
+	t.Helper()
+	requests = &atomic.Int64{}
+	var mu sync.Mutex
+	var posted []string
+	status := map[string]any{"name": "To Do", "statusCategory": map[string]any{"key": "new"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "Basic "+jiraAccess {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /rest/api/3/issue/ABC-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "10001", "key": "ABC-1", "fields": map[string]any{
+				"summary": "Add a widget", "status": status,
+			}})
+		case "GET /rest/api/3/issue/ABC-1/transitions":
+			_ = json.NewEncoder(w).Encode(map[string]any{"transitions": []any{map[string]any{
+				"id": "21", "to": map[string]any{"name": "In Progress", "statusCategory": map[string]any{"key": "indeterminate"}},
+			}}})
+		case "POST /rest/api/3/issue/ABC-1/transitions":
+			body, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			posted = append(posted, strings.TrimSpace(string(body)))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(posted)
+	}, requests
+}
+
+func TestServer_MovesAJiraIssueForTheEngineAndRefusesARunsKeyBeforeJiraIsCalled(t *testing.T) {
+	// Given a gateway holding the access to a Jira offering ABC-1 a move to In Progress, with run 1 granted
+	site, moves, requests := movableJira(t)
+	t.Setenv(jiraAccessEnv, jiraAccess)
+	s, err := gateway.New(gateway.Tokens{
+		GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t"), JiraSite: site, JiraEnv: jiraAccessEnv,
+	}, gateway.Settings{}, gateway.CopiesConfig{
+		Dir: t.TempDir(), URL: func(r string) string { return "http://127.0.0.1:1/" + r + ".git" },
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantRun(t, s.Copies(), 1)
+	target := "/gateway/v1/jira/issues/ABC-1/transitions?site=" + url.QueryEscape(site)
+	runKey := http.Header{gateway.RunHeader: {"1"}, gateway.RunKeyHeader: {s.Copies().RunKey(1)}}
+
+	// When run 1's key asks to move ABC-1 by 21, as a job and on the gateway's listener
+	asJob := gateway.ServeJob(s, http.MethodPost, target, runKey).Status
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+target, strings.NewReader(`{"id":"21"}`))
+	maps.Copy(req.Header, runKey)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+
+	// Then both are refused, and Jira got no request
+	for name, status := range map[string]int{"as a job": asJob, "on the listener": rec.Code} {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusNotFound {
+			t.Errorf("the run's move %s: status = %d, want it refused", name, status)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("Jira got %d requests from the run's moves, want none", n)
+	}
+
+	// When the engine's tracker sets ABC-1 in progress through the gateway
+	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site)
+	err = tracker.SetState(t.Context(), "ABC-1", ticket.StateChange{State: factory.InProgress, To: "build"})
+	// Then Jira got the move by 21
+	if err != nil {
+		t.Fatalf("SetState = %v, want nil", err)
+	}
+	if diff := cmp.Diff([]string{`{"transition":{"id":"21"}}`}, moves()); diff != "" {
+		t.Errorf("moves (-want +got):\n%s", diff)
+	}
+}
+
+func TestServer_RefusesAJiraMoveWhoseIdIsNotDigits(t *testing.T) {
+	// Given a gateway holding the access to a Jira offering ABC-1 a move to In Progress
+	site, moves, _ := movableJira(t)
+	var logs bytes.Buffer
+	client := jiraGateway(t, site, &logs).Jira(site)
+
+	// When the engine asks to move ABC-1 by an id that is not digits
+	err := client.Transition(t.Context(), "ABC-1", "21&x=1")
+
+	// Then it is refused, and Jira got no move
+	if err == nil {
+		t.Error("Transition = nil, want it refused")
+	}
+	if got := moves(); len(got) != 0 {
+		t.Errorf("moves = %v, want none", got)
+	}
+}
+
+// commentableJira is a Jira keeping the comments POSTed on ABC-1 by the gateway's access, acc-factory, answering them in
+// pages of two, and counting every request it got.
+func commentableJira(t *testing.T) (site string, requests *atomic.Int64) {
+	t.Helper()
+	requests = &atomic.Int64{}
+	var mu sync.Mutex
+	var comments []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Authorization") != "Basic "+jiraAccess {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET /rest/api/3/myself":
+			_ = json.NewEncoder(w).Encode(map[string]any{"accountId": "acc-factory"})
+		case "POST /rest/api/3/issue/ABC-1/comment":
+			var body struct {
+				Body json.RawMessage `json:"body"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			comment := map[string]any{
+				"id": strconv.Itoa(1000 + len(comments)), "author": map[string]any{"accountId": "acc-factory"},
+				"body": body.Body,
+			}
+			comments = append(comments, comment)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(comment)
+		case "GET /rest/api/3/issue/ABC-1/comment":
+			start, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
+			page := comments[start:min(start+2, len(comments))]
+			_ = json.NewEncoder(w).Encode(map[string]any{"startAt": start, "total": len(comments), "comments": page})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, requests
+}
+
+func TestServer_CommentsOnAJiraIssueForTheEngineAndRefusesARunsKeyBeforeJiraIsCalled(t *testing.T) {
+	// Given a gateway holding the access to a Jira keeping ABC-1's comments, with run 1 granted
+	site, requests := commentableJira(t)
+	t.Setenv(jiraAccessEnv, jiraAccess)
+	s, err := gateway.New(gateway.Tokens{
+		GitHubURL: "http://127.0.0.1:1", Main: staticTokenSource("t"), JiraSite: site, JiraEnv: jiraAccessEnv,
+	}, gateway.Settings{}, gateway.CopiesConfig{
+		Dir: t.TempDir(), URL: func(r string) string { return "http://127.0.0.1:1/" + r + ".git" },
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantRun(t, s.Copies(), 1)
+	target := "/gateway/v1/jira/issues/ABC-1/comments?site=" + url.QueryEscape(site)
+	runKey := http.Header{gateway.RunHeader: {"1"}, gateway.RunKeyHeader: {s.Copies().RunKey(1)}}
+	body := `{"body":{"type":"doc","version":1,"content":[]}}`
+
+	// When run 1's key asks to comment on ABC-1, as a job and on the gateway's listener
+	asJob := gateway.ServeJob(s, http.MethodPost, target, runKey).Status
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+target, strings.NewReader(body))
+	maps.Copy(req.Header, runKey)
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+
+	// Then both are refused, and Jira got no request
+	for name, status := range map[string]int{"as a job": asJob, "on the listener": rec.Code} {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusNotFound {
+			t.Errorf("the run's comment %s: status = %d, want it refused", name, status)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Fatalf("Jira got %d requests from the run's comments, want none", n)
+	}
+
+	// When the engine's tracker comments a link on ABC-1 through the gateway and looks for its own comment
+	tracker := jira.NewTracker(engineClient(t, s).Jira(site), site)
+	link := "https://github.com/acme/widgets/pull/5"
+	posted, err := tracker.PostComment(t.Context(), "ABC-1", "Pull request: [acme/widgets#5]("+link+")")
+	if err != nil {
+		t.Fatalf("PostComment = %v, want nil", err)
+	}
+	found, err := tracker.OwnComment(t.Context(), "ABC-1", link)
+
+	// Then the comment Jira kept is the one found
+	if err != nil || posted == "" || found != posted {
+		t.Errorf("OwnComment = %q, %v; want the posted comment %q", found, err, posted)
+	}
+}
+
+func TestServer_RefusesAJiraCommentThatIsNoDocument(t *testing.T) {
+	// Given a gateway holding the access to a Jira keeping ABC-1's comments
+	site, requests := commentableJira(t)
+	var logs bytes.Buffer
+	client := jiraGateway(t, site, &logs).Jira(site)
+
+	// When the engine asks to comment a JSON string, and a document larger than the bound
+	_, asText := client.AddComment(t.Context(), "ABC-1", json.RawMessage(`"Hello"`))
+	large := `{"type":"doc","version":1,"content":[{"type":"paragraph","content":[{"type":"text","text":"` +
+		strings.Repeat("a", 300<<10) + `"}]}]}`
+	_, asLarge := client.AddComment(t.Context(), "ABC-1", json.RawMessage(large))
+
+	// Then both are refused, and Jira got no request
+	if asText == nil || asLarge == nil {
+		t.Errorf("AddComment = %v and %v, want both refused", asText, asLarge)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("Jira got %d requests, want none", n)
+	}
+}
+
+func TestJiraClient_ReadsOnePageOfCommentsACall(t *testing.T) {
+	// Given a gateway to a Jira answering comments in pages of two, with three on ABC-1
+	site, _ := commentableJira(t)
+	client := jiraGateway(t, site, &bytes.Buffer{}).Jira(site)
+	var want []string
+	for range 3 {
+		id, err := client.AddComment(t.Context(), "ABC-1", jira.ADF("Hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, id)
+	}
+
+	// When reading the comments from the first and from the third on
+	var got [][]string
+	for _, startAt := range []int{0, 2} {
+		page, err := client.Comments(t.Context(), "ABC-1", startAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range page.Comments {
+			ids = append(ids, c.ID)
+		}
+		got = append(got, ids)
+	}
+
+	// Then the first call answers two and the second the third
+	if diff := cmp.Diff([][]string{want[:2], want[2:]}, got); diff != "" {
+		t.Errorf("pages (-want +got):\n%s", diff)
 	}
 }

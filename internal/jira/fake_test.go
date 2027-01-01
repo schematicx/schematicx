@@ -20,7 +20,8 @@ const fakeAuthorization = "ZmFjdG9yeUBleGFtcGxlLmNvbTpzZWNyZXQ="
 // pageSize is how many issues or changes the fake answers per page, so that a few already take more than one.
 const pageSize = 2
 
-// fakeJira serves Jira's search, issue, changelog and myself endpoints over issues kept in memory, in the order put.
+// fakeJira serves Jira's search, issue, changelog, transitions and myself endpoints over issues kept in memory, in the
+// order put.
 type fakeJira struct {
 	mu        sync.Mutex
 	order     []string
@@ -30,6 +31,35 @@ type fakeJira struct {
 	accounts map[string]string
 	// jqls are the JQL of each search, in order.
 	jqls []string
+	// workflow is the transitions offered from each status, by its name.
+	workflow map[string][]fakeTransition
+	// moves are the transitions POSTed, each as the issue's key and the transition's id, in order.
+	moves []string
+	// comments are each issue's comments, oldest first.
+	comments map[string][]jira.Comment
+}
+
+// fakeTransition is a move of a fake workflow to status to, which asks for a field without a default when required.
+type fakeTransition struct {
+	id       string
+	to       jira.Status
+	required bool
+}
+
+// The statuses of the fake's default workflow, named as wireIssue names a ticket's state.
+var (
+	toDoStatus       = jira.Status{Name: "to_do", StatusCategory: jira.StatusCategory{Key: "new"}}
+	inProgressStatus = jira.Status{Name: "in_progress", StatusCategory: jira.StatusCategory{Key: "indeterminate"}}
+	doneStatus       = jira.Status{Name: "done", StatusCategory: jira.StatusCategory{Key: "done"}}
+)
+
+// defaultWorkflow lets each status move to each other one.
+func defaultWorkflow() map[string][]fakeTransition {
+	return map[string][]fakeTransition{
+		toDoStatus.Name:       {{id: "11", to: inProgressStatus}, {id: "31", to: doneStatus}},
+		inProgressStatus.Name: {{id: "41", to: toDoStatus}, {id: "31", to: doneStatus}},
+		doneStatus.Name:       {{id: "41", to: toDoStatus}, {id: "11", to: inProgressStatus}},
+	}
 }
 
 var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory != Done AND labels = "([^"]*)"`)
@@ -38,13 +68,19 @@ var searchPattern = regexp.MustCompile(`^project = "([^"]*)" AND statusCategory 
 func newFakeJira(t *testing.T) (*fakeJira, string) {
 	t.Helper()
 	f := &fakeJira{
-		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{},
-		accounts: map[string]string{fakeAuthorization: "factory-account"},
+		issues: map[string]jira.Issue{}, changelog: map[string][]jira.History{}, comments: map[string][]jira.Comment{},
+		accounts: map[string]string{fakeAuthorization: "factory-account"}, workflow: defaultWorkflow(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /rest/api/3/search/jql", f.search)
 	mux.HandleFunc("GET /rest/api/3/issue/{key}", f.issue)
 	mux.HandleFunc("GET /rest/api/3/issue/{key}/changelog", f.changes)
+	mux.HandleFunc("GET /rest/api/3/issue/{key}/transitions", f.transitions)
+	mux.HandleFunc("POST /rest/api/3/issue/{key}/transitions", f.transition)
+	mux.HandleFunc("GET /rest/api/3/issue/{key}/comment", f.listComments)
+	mux.HandleFunc("POST /rest/api/3/issue/{key}/comment", func(w http.ResponseWriter, r *http.Request) {
+		f.addComment(w, r, f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")])
+	})
 	mux.HandleFunc("GET /rest/api/3/myself", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]string{"accountId": f.accounts[strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")]})
 	})
@@ -75,6 +111,86 @@ func (f *fakeJira) searched() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.jqls)
+}
+
+func (f *fakeJira) setWorkflow(workflow map[string][]fakeTransition) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.workflow = workflow
+}
+
+func (f *fakeJira) moved() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.moves)
+}
+
+// transitions answers the moves from the issue's status, with their fields only when asked to expand them.
+func (f *fakeJira) transitions(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	issue, ok := f.issues[r.PathValue("key")]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	expand := r.URL.Query().Get("expand") == "transitions.fields"
+	transitions := []map[string]any{}
+	for _, t := range f.workflow[issue.Fields.Status.Name] {
+		wire := map[string]any{"id": t.id, "name": "To " + t.to.Name, "to": t.to}
+		if expand {
+			fields := map[string]any{"summary": map[string]any{"required": true, "hasDefaultValue": true}}
+			if t.required {
+				fields["resolution"] = map[string]any{"required": true, "hasDefaultValue": false}
+			}
+			wire["fields"] = fields
+		}
+		transitions = append(transitions, wire)
+	}
+	writeJSON(w, map[string]any{"transitions": transitions})
+}
+
+// transition moves the issue by the transition with the body's id, refusing with a 400 one not offered from its
+// status or one that asks for a field the body leaves out.
+func (f *fakeJira) transition(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := r.PathValue("key")
+	issue, ok := f.issues[key]
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	var body struct {
+		Transition struct {
+			ID string `json:"id"`
+		} `json:"transition"`
+		Fields map[string]any `json:"fields"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{"The body is not JSON."}})
+		return
+	}
+	f.moves = append(f.moves, key+" "+body.Transition.ID)
+	for _, t := range f.workflow[issue.Fields.Status.Name] {
+		if t.id != body.Transition.ID {
+			continue
+		}
+		if _, given := body.Fields["resolution"]; t.required && !given {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{"errors": map[string]string{"resolution": "Resolution is required."}})
+			return
+		}
+		issue.Fields.Status = t.to
+		f.issues[key] = issue
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.WriteHeader(http.StatusBadRequest)
+	writeJSON(w, map[string]any{"errorMessages": []string{"Transition id '" + body.Transition.ID + "' is not valid for this issue."}})
 }
 
 func (f *fakeJira) search(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +249,78 @@ func (f *fakeJira) changes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"startAt": start, "maxResults": pageSize, "total": len(all), "isLast": end >= len(all),
 		"values": all[min(start, end):end],
+	})
+}
+
+func (f *fakeJira) deleteFirstComment(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.comments[key] = f.comments[key][1:]
+}
+
+// putComment adds a comment by author with body to the issue with key.
+func (f *fakeJira) putComment(key, author string, body json.RawMessage) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := strconv.Itoa(20000 + len(f.comments[key]))
+	f.comments[key] = append(f.comments[key], jira.Comment{ID: id, Author: jira.User{AccountID: author}, Body: body})
+	return id
+}
+
+// commented answers the comments on the issue with key, each as Markdown.
+func (f *fakeJira) commented(key string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var texts []string
+	for _, c := range f.comments[key] {
+		texts = append(texts, jira.Markdown(c.Body))
+	}
+	return texts
+}
+
+// addComment keeps the body's document as a comment by author, refusing a body that is not one.
+func (f *fakeJira) addComment(w http.ResponseWriter, r *http.Request, author string) {
+	key := r.PathValue("key")
+	f.mu.Lock()
+	_, ok := f.issues[key]
+	f.mu.Unlock()
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	var body struct {
+		Body json.RawMessage `json:"body"`
+	}
+	var doc struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || json.Unmarshal(body.Body, &doc) != nil || doc.Type != "doc" ||
+		doc.Version != 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Comment body is not valid."}})
+		return
+	}
+	id := f.putComment(key, author, body.Body)
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, map[string]any{"id": id, "author": map[string]string{"accountId": author}, "body": body.Body})
+}
+
+func (f *fakeJira) listComments(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := r.PathValue("key")
+	if _, ok := f.issues[key]; !ok {
+		w.WriteHeader(http.StatusNotFound)
+		writeJSON(w, map[string]any{"errorMessages": []string{"Issue does not exist."}})
+		return
+	}
+	all := f.comments[key]
+	start, _ := strconv.Atoi(r.URL.Query().Get("startAt"))
+	end := min(start+pageSize, len(all))
+	writeJSON(w, map[string]any{
+		"startAt": start, "maxResults": pageSize, "total": len(all), "comments": all[min(start, end):end],
 	})
 }
 

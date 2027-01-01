@@ -2,8 +2,11 @@ package jira
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,19 +17,25 @@ import (
 )
 
 // TrackerName is the Tracker of a Jira ticket.
-const TrackerName = "jira"
+const TrackerName = factory.JiraTracker
 
 // API is the calls on Jira that Tracker makes, as *Client answers them.
 type API interface {
 	Search(ctx context.Context, jql string) ([]Issue, error)
 	GetIssue(ctx context.Context, key string) (Issue, error)
 	Changelog(ctx context.Context, key string) (Changelog, error)
+	Transitions(ctx context.Context, key string) ([]Transition, error)
+	Transition(ctx context.Context, key, id string) error
+	AddComment(ctx context.Context, key string, body json.RawMessage) (string, error)
+	Comments(ctx context.Context, key string, startAt int) (CommentPage, error)
+	Myself(ctx context.Context) (string, error)
 }
 
 var _ API = (*Client)(nil)
 
-// Tracker is a Jira site's issues as a ticket.Tracker, read only: a label is a start signal and a project is what
-// Started lists. Writing to Jira is not supported, so every write answers an error wrapping ticket.ErrUnsupported.
+// Tracker is a Jira site's issues as a ticket.Tracker: a label is a start signal and a project is what Started lists.
+// Of the writes it only moves an issue forward through its workflow and comments on it; every other one answers an
+// error wrapping ticket.ErrUnsupported.
 type Tracker struct {
 	api  API
 	site string
@@ -153,22 +162,79 @@ func lastAdders(issue Issue, histories []History) map[string]string {
 	return adders
 }
 
-// SetState answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
-func (tr Tracker) SetState(_ context.Context, key string, change ticket.StateChange) error {
-	return unsupported("set the state of %s to %s", key, change.State)
+// SetState moves the issue with key (ABC-12) by a transition its workflow offers to a status of change.State's category
+// that asks for no field: the one to a status named Done or In Progress, so that merged work is not shown as Won't Do,
+// or else the first. An issue already in that category or one further along (to do, in progress, done)
+// is left as it is, so SetState never moves one back. A move Jira refuses with a 400, as a workflow's
+// validator may, is followed by the next fitting one. When none fits or is left, it answers an error wrapping
+// ticket.ErrNoFittingMove. Labels stay as people set them, so change.Trigger is not taken off.
+func (tr Tracker) SetState(ctx context.Context, key string, change ticket.StateChange) error {
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	wanted, ok := stateOrder[change.State]
+	if !ok {
+		return fmt.Errorf("set the state of %s in Jira: %q is no state", key, change.State)
+	}
+	category := categoryKeys[change.State]
+	refused := map[string]bool{}
+	var refusal error
+	for {
+		// Read again after a refusal: someone may have moved the issue meanwhile.
+		issue, err := tr.api.GetIssue(ctx, key)
+		if err != nil {
+			return err
+		}
+		status := issue.Fields.Status
+		if stateOrder[state(status.StatusCategory.Key)] >= wanted {
+			return nil
+		}
+		transitions, err := tr.api.Transitions(ctx, key)
+		if err != nil {
+			return err
+		}
+		fitting := slices.DeleteFunc(slices.Clone(transitions), func(t Transition) bool {
+			return t.To.StatusCategory.Key != category || t.NeedsField || refused[t.ID]
+		})
+		if len(fitting) == 0 {
+			return errors.Join(fmt.Errorf("move %s from %s to a status of category %s: %w", key, status.Name, category,
+				ticket.ErrNoFittingMove), refusal)
+		}
+		move := fitting[0]
+		if i := slices.IndexFunc(fitting, func(t Transition) bool {
+			return strings.EqualFold(t.To.Name, usualNames[change.State])
+		}); i >= 0 {
+			move = fitting[i]
+		}
+		err = tr.api.Transition(ctx, key, move.ID)
+		if answer := (*StatusError)(nil); !errors.As(err, &answer) || answer.Code != http.StatusBadRequest {
+			return err
+		}
+		refused[move.ID] = true
+		refusal = errors.Join(refusal, fmt.Errorf("move %s to %s: %w", key, move.To.Name, err))
+	}
 }
+
+// usualNames is the name Jira's own workflows give the status of each state a ticket is moved to.
+var usualNames = map[factory.State]string{factory.InProgress: "In Progress", factory.Done: "Done"}
+
+// stateOrder ranks the states in the order a ticket goes through them.
+var stateOrder = map[factory.State]int{factory.ToDo: 0, factory.InProgress: 1, factory.Done: 2}
+
+// categoryKeys is the key of the Jira status category of each state.
+var categoryKeys = map[factory.State]string{factory.ToDo: "new", factory.InProgress: "indeterminate", factory.Done: "done"}
 
 // Newest answers an error wrapping ticket.ErrUnsupported: the tracker creates no sub-tasks.
 func (tr Tracker) Newest(_ context.Context, parentKey string) (string, error) {
 	return "", unsupported("read the newest ticket beside %s", parentKey)
 }
 
-// CreateSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// CreateSubTask answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) CreateSubTask(_ context.Context, parentKey string, _ ticket.NewSubTask) (factory.Ticket, error) {
 	return factory.Ticket{}, unsupported("create a sub-task of %s", parentKey)
 }
 
-// LinkSubTask answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// LinkSubTask answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) LinkSubTask(_ context.Context, parentKey, key string, _ []string) error {
 	return unsupported("link %s as a sub-task of %s", key, parentKey)
 }
@@ -183,7 +249,7 @@ func (tr Tracker) Blockers(_ context.Context, key string) ([]factory.Ticket, err
 	return nil, unsupported("read the blockers of %s", key)
 }
 
-// AddLabel answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
+// AddLabel answers an error wrapping ticket.ErrUnsupported: the tracker only moves issues in Jira.
 func (tr Tracker) AddLabel(_ context.Context, key, label string) error {
 	return unsupported("add %s to %s", label, key)
 }
@@ -193,9 +259,127 @@ func (tr Tracker) List(_ context.Context, project string, _ ticket.ListQuery) ([
 	return nil, unsupported("list the tickets of %s", project)
 }
 
-// Comment answers an error wrapping ticket.ErrUnsupported: the tracker does not write to Jira.
-func (tr Tracker) Comment(_ context.Context, key, _ string) error {
-	return unsupported("comment on %s", key)
+// Comment posts markdown, as a document in Jira's format, as a comment on the issue with key (ABC-12).
+func (tr Tracker) Comment(ctx context.Context, key, markdown string) error {
+	_, err := tr.PostComment(ctx, key, markdown)
+	return err
+}
+
+// PostComment posts markdown, as a document in Jira's format, as a comment on the issue with key (ABC-12) and answers
+// the comment's id. Jira lets nobody choose that id, so a comment whose answer was lost is found with OwnComment.
+func (tr Tracker) PostComment(ctx context.Context, key, markdown string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	return tr.api.AddComment(ctx, key, ADF(markdown))
+}
+
+// OwnComment answers the id of the oldest comment on the issue with key (ABC-12) by the access's own account whose
+// text links to link or holds it, "" when there is none. It answers an error when it cannot tell: a comment it had read
+// was deleted meanwhile, which moves a later one to a place it takes for read, or Jira counts comments it does not give.
+func (tr Tracker) OwnComment(ctx context.Context, key, link string) (string, error) {
+	if err := checkKey(key); err != nil {
+		return "", err
+	}
+	own, err := tr.api.Myself(ctx)
+	if err != nil {
+		return "", err
+	}
+	last := ""
+	for read := 0; ; {
+		page, err := tr.commentsAfter(ctx, key, read, last)
+		if err != nil {
+			return "", err
+		}
+		for _, c := range page.Comments {
+			if c.Author.AccountID == own && holdsLink(c.Body, link) {
+				return c.ID, nil
+			}
+		}
+		read += len(page.Comments)
+		if read >= page.Total {
+			return "", nil
+		}
+		if len(page.Comments) == 0 {
+			return "", fmt.Errorf("look for a comment on %s: Jira gave %d of its %d comments", key, read, page.Total)
+		}
+		last = page.Comments[len(page.Comments)-1].ID
+	}
+}
+
+// commentsAfter is a page of the comments on the issue with key after the first read ones, the last of which has the id
+// last. It answers an error when another comment is in the place of that one, which tells that one was deleted.
+func (tr Tracker) commentsAfter(ctx context.Context, key string, read int, last string) (CommentPage, error) {
+	if read == 0 {
+		return tr.api.Comments(ctx, key, 0)
+	}
+	page, err := tr.commentsFrom(ctx, key, read, last)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	page.Comments = page.Comments[1:]
+	if len(page.Comments) > 0 || read >= page.Total {
+		return page, nil
+	}
+	// Jira may give fewer comments than asked for, down to only the one already read.
+	next, err := tr.api.Comments(ctx, key, read)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	// Checked after the read: a comment deleted before it would have moved an unread one out of next.
+	if _, err := tr.commentsFrom(ctx, key, read, last); err != nil {
+		return CommentPage{}, err
+	}
+	return next, nil
+}
+
+// commentsFrom is a page of the comments on the issue with key from the read-th on, which must have the id last.
+func (tr Tracker) commentsFrom(ctx context.Context, key string, read int, last string) (CommentPage, error) {
+	page, err := tr.api.Comments(ctx, key, read-1)
+	if err != nil {
+		return CommentPage{}, err
+	}
+	if len(page.Comments) == 0 || page.Comments[0].ID != last {
+		return CommentPage{}, fmt.Errorf("look for a comment on %s: its comments changed while they were read", key)
+	}
+	return page, nil
+}
+
+// containsWhole reports whether text holds link not followed by more of an address, so PR 5's is not found in PR 50's.
+func containsWhole(text, link string) bool {
+	for i := strings.Index(text, link); i >= 0; {
+		end := i + len(link)
+		if end == len(text) || !isWordByte(text[end]) && !strings.ContainsRune("/-", rune(text[end])) {
+			return true
+		}
+		next := strings.Index(text[i+1:], link)
+		if next < 0 {
+			return false
+		}
+		i += 1 + next
+	}
+	return false
+}
+
+// holdsLink reports whether body, a document in Jira's format, has a link to link or text holding it.
+func holdsLink(body json.RawMessage, link string) bool {
+	var doc adfNode
+	if link == "" || json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	var holds func(adfNode) bool
+	holds = func(n adfNode) bool {
+		if containsWhole(n.Text, link) {
+			return true
+		}
+		for _, m := range n.Marks {
+			if href, _ := m.Attrs["href"].(string); m.Type == "link" && href == link {
+				return true
+			}
+		}
+		return slices.ContainsFunc(n.Content, holds)
+	}
+	return holds(doc)
 }
 
 func unsupported(format string, args ...any) error {
