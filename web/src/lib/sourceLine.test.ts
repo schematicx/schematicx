@@ -16,6 +16,31 @@ describe("sourceLine", () => {
     expect(sourceText(line)).toBe("acme/web#118 · GitHub · opened by mkarlsson on 3 Nov");
   });
 
+  it.each([
+    ["jira", "ABC-12", "Jira"],
+    ["linear", "ENG-212", "Linear"],
+  ])("Given a work item from %s ticket %s with no issue number When the line is built Then it reads the key and %s", (tracker, key, name) => {
+    // Given
+    const ticket = { repo: "acme/web", links: [{ tracker, key, url: null }] };
+
+    // When
+    const line = sourceLine(ticket);
+
+    // Then
+    expect(line).toStrictEqual({ key, parts: [name] });
+  });
+
+  it("Given a GitHub work item with its issue link When the line is built Then it reads o/r#n and GitHub", () => {
+    // Given
+    const ticket = { repo: "o/r", number: 9, links: [{ tracker: "github", key: "o/r#9", url: "https://github.com/o/r/issues/9" }] };
+
+    // When
+    const line = sourceLine(ticket);
+
+    // Then
+    expect(sourceText(line)).toBe("o/r#9 · GitHub");
+  });
+
   it("Given a work item without a repo When the line is built Then it has no #n key and says no repo is chosen yet", () => {
     // Given
     const ticket = { repo: "", number: 7, currentStation: "build", currentTitle: "Build" };

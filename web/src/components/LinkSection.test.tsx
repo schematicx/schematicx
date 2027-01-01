@@ -291,6 +291,44 @@ describe("the Issues section", () => {
     expect(section("Issues")?.textContent).not.toMatch(/#/);
   });
 
+  it("Given a work item from Jira ticket LS-412 with two sub-tasks When rendered Then the Issues section lists the ticket linking to it and its sub-tasks", () => {
+    // Given
+    const jira = (key: string) => `https://example.atlassian.net/browse/${key}`;
+    const t = ticket({
+      number: undefined,
+      title: "Snap guides",
+      links: [{ tracker: "jira", key: "LS-412", url: jira("LS-412") }],
+      subIssues: [
+        { number: 413, key: "LS-413", title: "Centres", done: true, url: jira("LS-413") },
+        { number: 414, key: "LS-414", title: "Alt", done: false, url: jira("LS-414") },
+      ],
+    });
+
+    // When
+    mount(t);
+
+    // Then
+    const rows = [...document.querySelectorAll(".issues .link-row")];
+    expect(rows.map((r) => [r.textContent, r.getAttribute("href")])).toEqual([
+      ["Snap guides LS-412", jira("LS-412")],
+      ["Centres LS-413", jira("LS-413")],
+      ["Alt LS-414", jira("LS-414")],
+    ]);
+    expect(screen.queryByTestId("issues-none")).toBeNull();
+  });
+
+  it("Given a work item from Jira ticket LS-412 over http on another host When rendered Then its row is not a link", () => {
+    // Given
+    const t = ticket({ number: undefined, title: "Snap guides", links: [{ tracker: "jira", key: "LS-412", url: "http://jira.example.com/browse/LS-412" }] });
+
+    // When
+    mount(t);
+
+    // Then
+    const row = document.querySelector(".issues .link-row")!;
+    expect([row.tagName, row.textContent, row.getAttribute("href")]).toEqual(["DIV", "Snap guides LS-412", null]);
+  });
+
   it("Given a work item from an issue When rendered Then the Issues section has no no-issue line", () => {
     // Given
     const t = ticket();

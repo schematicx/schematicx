@@ -278,7 +278,7 @@ export interface ActivityEvent {
   repo: string;
   /** Left out for a scheduled work item, which has no issue. */
   issueNumber?: number;
-  /** The Jira or Linear ticket the work item started from, as on a work item. Design only: the engine doesn't send it yet. */
+  /** The Jira or Linear ticket the work item started from, as on a work item. */
   ticket?: { tracker: string; key: string; url: string };
   title: string;
   /** The sentence that tells what happened, such as "moved from build to review". */

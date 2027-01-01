@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRoute } from "../router";
-import type { FactoryLayout } from "../types";
+import type { FactoryLayout, WorkItemWire } from "../types";
 import { fakeApi, goSampleApi, overviewWorldOf, sameServer } from "./fakeApi";
 import { WORK_ITEMS } from "./sample";
 import { issueWorkItems } from "../lib/issueItems";
@@ -49,11 +49,14 @@ describe("fakeApi factory layout", () => {
   });
 });
 
+// A work item from a Jira or Linear ticket has no issue number, only its ticket key.
+const itemLabel = (item: Pick<WorkItemWire, "factory" | "issue"> & { ticket?: WorkItemWire["ticket"] }) => `${item.factory} ${item.ticket?.key ?? `#${item.issue}`}`;
+
 const listed = async (hash: string) => {
   const api = fakeApi(parseRoute(hash));
   const [list, factories] = await Promise.all([api.getWorkItems(), api.getFactories()]);
   if (list.kind !== "ok" || factories.kind !== "ok") throw new Error(`${hash} answered offline`);
-  return { items: list.list.wire.map((item) => `${item.factory} #${item.issue}`), floors: factories.factories.map((f) => f.key) };
+  return { items: list.list.wire.map(itemLabel), floors: factories.factories.map((f) => f.key) };
 };
 
 describe("fakeApi work items by page", () => {
@@ -69,7 +72,7 @@ describe("fakeApi work items by page", () => {
     expect(items.toSorted()).toEqual(
       [
         "bugs #51", "bugs #55", "bugs #57",
-        "core #39", "core #42", "core #118", "core #121", "core #127", "core #135", "core #140",
+        "core LS-412", "core #42", "core #118", "core #121", "core #127", "core ENG-212", "core #140",
         "minimal #9", "minimal #12", "minimal #14",
       ].toSorted(),
     );
@@ -84,7 +87,7 @@ describe("fakeApi work items by page", () => {
 
     // Then
     expect(floors).toEqual(OLD_FACTORIES.map((factory) => factory.key));
-    expect(items).toEqual(oldWorkItems([]).map((item) => `${item.factory} #${item.issue}`));
+    expect(items).toEqual(oldWorkItems([]).map(itemLabel));
   });
 
   it("Given the fixtures page on #overview When its work items and factories are read Then they are Go's sample", async () => {
@@ -96,7 +99,7 @@ describe("fakeApi work items by page", () => {
 
     // Then
     expect(floors).toEqual(["full", "minimal"]);
-    expect(items).toEqual(WORK_ITEMS.map((item) => `${item.factory} #${item.issue}`));
+    expect(items).toEqual(WORK_ITEMS.map(itemLabel));
   });
 
   it("Given the fixtures page on #work-items/empty When its work items and factories are read Then the list is empty on Go's factories", async () => {

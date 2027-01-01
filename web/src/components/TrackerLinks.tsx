@@ -1,5 +1,6 @@
 import type { WorkItemLink } from "../issueTypes";
 import { cleanText, safeIssueUrl } from "../lib/text";
+import { safeTicketUrl } from "../lib/ticket";
 
 function GitHubMark({ size }: { size: number }) {
   return (
@@ -16,7 +17,7 @@ const MARKS: Record<string, string> = {
 };
 
 /** A tracker's mark: GitHub, Jira or Linear; none for another tracker. */
-export function TrackerMark({ tracker, size = 12 }: { tracker: string; size?: number }) {
+function TrackerMark({ tracker, size = 12 }: { tracker: string; size?: number }) {
   if (tracker === "github") return <GitHubMark size={size} />;
   const d = MARKS[tracker];
   if (d === undefined) return null;
@@ -27,37 +28,9 @@ export function TrackerMark({ tracker, size = 12 }: { tracker: string; size?: nu
   );
 }
 
-/** A Jira or Linear ticket of the work item, which it lists where a GitHub one lists its issue; undefined without one. */
-export function trackerTicket(links: WorkItemLink[]): WorkItemLink | undefined {
-  return links.find((link) => link.tracker === "jira" || link.tracker === "linear");
-}
-
-// This machine's hosts as URL.hostname writes them, where Jira may be on http; [::ffff:7f00:1] is 127.0.0.1 in IPv6.
-const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/;
-
-// Not URL.canParse or URL.parse, which older browsers lack.
-function parseUrl(url: unknown): URL | null {
-  if (typeof url !== "string") return null;
-  try {
-    return new URL(url);
-  } catch {
-    return null;
-  }
-}
-
-/** Another tracker's ticket URL if it may be opened: https, or http on this machine; null otherwise. */
-export function safeTicketUrl(link: unknown): string | null {
-  const url = parseUrl(link);
-  if (url === null) return null;
-  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.test(url.hostname)) ? url.href : null;
-}
-
 // Links come from the server; only a github.com issue, or another tracker's https (on this machine http) URL, is opened.
 function hrefOf(link: WorkItemLink): string | null {
-  if (link.tracker === "github") return safeIssueUrl(link.url);
-  const url = parseUrl(link.url);
-  if (url === null) return null;
-  return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.test(url.hostname)) ? url.href : null;
+  return link.tracker === "github" ? safeIssueUrl(link.url) : safeTicketUrl(link.url);
 }
 
 function labelOf(link: WorkItemLink): string {
